@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hermes Test Forge</title>
+<style>
+  :root{
+    --bg:#f4f1ea;
+    --bg-alt:#ffffff;
+    --fg:#1b1a17;
+    --fg-muted:#5c584f;
+    --border:#d9d3c4;
+    --card:#ffffff;
+    --accent:#8a3324;
+    --accent2:#2a5a52;
+    --accent3:#8a6d1f;
+    --danger:#a3281e;
+    --danger-bg:#f6e3df;
+    --good:#1f6b4a;
+    --good-bg:#dff1e6;
+    --mono: "Consolas","SFMono-Regular","Menlo",monospace;
+    --sans: -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --serif: Georgia, "Times New Roman", serif;
+    --shadow: 0 2px 6px rgba(0,0,0,0.12);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#171510;
+      --bg-alt:#201d17;
+      --fg:#ece7da;
+      --fg-muted:#aba593;
+      --border:#3a362c;
+      --card:#221f18;
+      --accent:#e07a5f;
+      --accent2:#6fb6a8;
+      --accent3:#d9b85f;
+      --danger:#e2645a;
+      --danger-bg:#3a1f1c;
+      --good:#6fcf9f;
+      --good-bg:#1c3328;
+      --shadow: 0 2px 10px rgba(0,0,0,0.5);
+    }
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:var(--sans);
+    -webkit-text-size-adjust:100%;}
+  body{max-width:100%;overflow-x:hidden;}
+  a{color:var(--accent2);}
+  .wrap{max-width:980px;margin:0 auto;padding:0 16px 60px;}
+
+  /* HERO */
+  header.hero{
+    padding:28px 16px 18px;
+    border-bottom:3px solid var(--accent);
+    background:linear-gradient(180deg,var(--bg-alt),var(--bg));
+  }
+  header.hero .wrap{padding:0 16px;}
+  .hero-kicker{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent2);}
+  .hero h1{font-family:var(--serif);font-size:clamp(28px,6vw,44px);margin:6px 0 8px;line-height:1.1;}
+  .hero p.goal{color:var(--fg-muted);font-size:14.5px;max-width:720px;line-height:1.5;margin:0 0 14px;}
+  .hero-meta{display:flex;flex-wrap:wrap;gap:8px;font-family:var(--mono);font-size:11.5px;}
+  .pill{border:1px solid var(--border);border-radius:999px;padding:4px 10px;color:var(--fg-muted);background:var(--bg-alt);}
+  .pill b{color:var(--fg);}
+
+  /* TABS */
+  nav.tabs{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--border);
+    overflow-x:auto;white-space:nowrap;-webkit-overflow-scrolling:touch;}
+  nav.tabs .wrap{display:flex;gap:4px;padding:8px 16px;}
+  .tab-btn{flex:0 0 auto;font-family:var(--mono);font-size:12.5px;padding:9px 13px;border-radius:7px 7px 0 0;
+    border:1px solid transparent;background:transparent;color:var(--fg-muted);cursor:pointer;
+    border-bottom:3px solid transparent;transition:color .15s,border-color .15s;}
+  .tab-btn:hover{color:var(--fg);}
+  .tab-btn.active{color:var(--fg);border-bottom-color:var(--accent);font-weight:600;background:var(--bg-alt);}
+
+  .panel{display:none;padding-top:26px;animation:fade .25s ease;}
+  .panel.active{display:block;}
+  @keyframes fade{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:none;}}
+
+  section.block{margin-bottom:34px;}
+  h2.sec-title{font-family:var(--serif);font-size:26px;margin:0 0 4px;}
+  p.sec-sub{color:var(--fg-muted);font-size:13.5px;margin:0 0 18px;max-width:700px;}
+
+  /* ===== FAILURE ANALYSIS — forensic / post-mortem ===== */
+  .casefile{
+    background:repeating-linear-gradient(var(--card),var(--card) 27px, var(--border) 28px);
+    border:1px solid var(--border);border-left:6px solid var(--danger);border-radius:4px;
+    box-shadow:var(--shadow);padding:16px 16px 14px;margin-bottom:14px;position:relative;
+  }
+  .casefile::before{
+    content:"CONFIRMED INCIDENT";
+    position:absolute;top:10px;right:-8px;
+    background:var(--danger);color:#fff;font-family:var(--mono);font-size:10px;letter-spacing:.08em;
+    padding:3px 10px;transform:rotate(4deg);box-shadow:0 1px 4px rgba(0,0,0,.3);
+  }
+  .casefile .case-id{font-family:var(--mono);font-size:11px;color:var(--danger);letter-spacing:.08em;}
+  .casefile h3{margin:4px 0 6px;font-size:17px;font-family:var(--serif);padding-right:120px;}
+  .casefile p{margin:0;font-size:14px;line-height:1.5;color:var(--fg);}
+  .casefile p.directive{margin-top:8px;font-family:var(--mono);font-size:12px;color:var(--fg-muted);border-top:1px dashed var(--border);padding-top:8px;}
+
+  .ledger{border:1px solid var(--border);border-radius:6px;overflow:hidden;background:var(--card);}
+  .ledger-head{background:var(--bg-alt);padding:10px 14px;font-family:var(--mono);font-size:11px;
+    letter-spacing:.1em;text-transform:uppercase;color:var(--fg-muted);border-bottom:1px solid var(--border);}
+  .ledger-row{display:flex;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border);font-size:13.5px;line-height:1.45;}
+  .ledger-row:last-child{border-bottom:none;}
+  .ledger-row:nth-child(even){background:var(--bg);}
+  .ledger-num{font-family:var(--mono);color:var(--danger);flex:0 0 36px;font-size:12px;padding-top:1px;}
+  .ledger-row .txt b{color:var(--accent3);}
+
+  /* ===== FISHBONE ===== */
+  .fishbone-wrap{overflow-x:auto;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px;}
+  .fishbone-wrap svg{display:block;min-width:720px;width:100%;height:auto;}
+  .bone-accordion{border:1px solid var(--border);border-radius:7px;margin-bottom:10px;background:var(--card);overflow:hidden;}
+  .bone-accordion summary{cursor:pointer;padding:12px 14px;font-weight:600;font-size:14.5px;list-style:none;
+    display:flex;align-items:center;gap:10px;}
+  .bone-accordion summary::-webkit-details-marker{display:none;}
+  .bone-accordion summary .dot{width:11px;height:11px;border-radius:50%;flex:0 0 auto;}
+  .bone-accordion summary .count{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--fg-muted);}
+  .bone-accordion .bone-body{padding:0 16px 14px 36px;}
+  .bone-accordion .bone-body ul{margin:0;padding-left:16px;font-size:13.5px;line-height:1.55;}
+  .bone-accordion .bone-body li{margin-bottom:6px;}
+  .bone-ar .dot{background:#6a8fd1;} .bone-tp .dot{background:#d1a76a;} .bone-ds .dot{background:#8fbf6a;}
+  .bone-ie .dot{background:#c77dc0;} .bone-gh .dot{background:#d16a6a;}
+  .spine-callout{margin-top:6px;border:1px dashed var(--accent2);border-radius:7px;padding:12px 14px;font-size:13.5px;
+    background:var(--bg-alt);line-height:1.5;}
+  .spine-callout b{color:var(--accent2);}
+
+  /* ===== MORPHOLOGICAL MATRIX ===== */
+  .param-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;}
+  .param-chip{font-family:var(--mono);font-size:11px;border:1px solid var(--accent3);color:var(--accent3);
+    border-radius:5px;padding:4px 8px;}
+  .matrix-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:8px;}
+  table.matrix{border-collapse:collapse;width:100%;min-width:900px;font-size:12.5px;background:var(--card);}
+  table.matrix th, table.matrix td{border-bottom:1px solid var(--border);border-right:1px solid var(--border);padding:7px 6px;text-align:center;vertical-align:middle;}
+  table.matrix th{background:var(--bg-alt);position:sticky;top:0;font-family:var(--mono);font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--fg-muted);}
+  table.matrix td.idea{text-align:left;font-size:12.5px;line-height:1.4;min-width:260px;color:var(--fg);}
+  table.matrix td.num{font-family:var(--mono);color:var(--fg-muted);font-size:11px;}
+  table.matrix tr:last-child td{border-bottom:none;}
+  table.matrix td.dot-yes{color:var(--accent2);font-weight:700;}
+  table.matrix td.dot-no{color:var(--border);}
+  table.matrix tr:hover td{background:var(--bg-alt);}
+  .meta-callouts{display:grid;gap:10px;margin-top:14px;grid-template-columns:1fr 1fr;}
+  @media (max-width:640px){.meta-callouts{grid-template-columns:1fr;}}
+  .meta-box{border:1px solid var(--accent3);border-radius:7px;padding:12px 14px;font-size:13px;background:var(--bg-alt);line-height:1.5;}
+  .meta-box .tag{display:block;font-family:var(--mono);font-size:10.5px;color:var(--accent3);margin-bottom:4px;letter-spacing:.06em;text-transform:uppercase;}
+
+  /* ===== WORST POSSIBLE IDEA — flip cards ===== */
+  .flip-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+  @media (max-width:640px){.flip-grid{grid-template-columns:1fr;}}
+  .flip-card{position:relative;height:168px;perspective:1000px;cursor:pointer;}
+  .flip-card-inner{position:relative;width:100%;height:100%;transition:transform .5s;transform-style:preserve-3d;}
+  .flip-card.flipped .flip-card-inner{transform:rotateY(180deg);}
+  .flip-face{position:absolute;inset:0;border-radius:9px;padding:13px 14px;backface-visibility:hidden;
+    display:flex;flex-direction:column;box-shadow:var(--shadow);}
+  .flip-front{background:var(--danger-bg);border:1px solid var(--danger);}
+  .flip-back{background:var(--good-bg);border:1px solid var(--good);transform:rotateY(180deg);}
+  .flip-tag{font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px;display:flex;align-items:center;gap:6px;}
+  .flip-front .flip-tag{color:var(--danger);}
+  .flip-back .flip-tag{color:var(--good);}
+  .flip-face p{margin:0;font-size:12.8px;line-height:1.4;color:var(--fg);overflow-y:auto;}
+  .flip-hint{position:absolute;bottom:6px;right:10px;font-size:10px;font-family:var(--mono);color:var(--fg-muted);opacity:.7;}
+
+  /* ===== SYNTHESIS — climax ===== */
+  .synthesis{
+    background:radial-gradient(circle at 20% 0%, #2a5a52 0%, #15241f 55%, #0d1512 100%);
+    color:#f3efe3;border-radius:14px;padding:30px 20px 36px;box-shadow:0 8px 30px rgba(0,0,0,.35);
+    border:1px solid #3a6f64;
+  }
+  .synthesis h2{color:#f3efe3;font-family:var(--serif);font-size:30px;margin:0 0 6px;}
+  .synthesis .verdict-kicker{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#9fd9c8;}
+  .synthesis p.intro{color:#d6cfba;font-size:14px;max-width:680px;line-height:1.55;margin:10px 0 24px;}
+  .pillar-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:28px;}
+  @media (max-width:760px){.pillar-grid{grid-template-columns:1fr 1fr;}}
+  @media (max-width:480px){.pillar-grid{grid-template-columns:1fr;}}
+  .pillar{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:14px;}
+  .pillar .pnum{font-family:var(--serif);font-size:26px;color:#e3b96a;line-height:1;}
+  .pillar h4{margin:6px 0 6px;font-size:14px;color:#f3efe3;}
+  .pillar p{margin:0;font-size:12.3px;color:#cfc8b4;line-height:1.45;}
+
+  .layer-stack{display:flex;flex-direction:column;gap:0;margin:18px 0 20px;}
+  .layer{border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:12px 16px;margin-bottom:8px;
+    background:rgba(255,255,255,.05);position:relative;}
+  .layer .lnum{font-family:var(--mono);font-size:10.5px;color:#9fd9c8;letter-spacing:.08em;text-transform:uppercase;}
+  .layer h4{margin:3px 0 4px;font-size:15.5px;color:#f3efe3;}
+  .layer p{margin:0;font-size:12.6px;color:#cfc8b4;line-height:1.45;}
+  .layer-arrow{text-align:center;color:#6fb6a8;font-size:16px;margin:-2px 0 2px;}
+
+  .exec-badges{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;}
+  .exec-badge{font-family:var(--mono);font-size:11px;border:1px solid #6fb6a8;color:#bfe9dc;border-radius:999px;padding:5px 11px;}
+
+  footer{padding:30px 16px 50px;text-align:center;color:var(--fg-muted);font-size:11.5px;font-family:var(--mono);}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="hero-kicker">solo ideation session &middot; closed-book</div>
+    <h1>Hermes Test Forge</h1>
+    <p class="goal">Designing functional, non-functional, and non-deterministic test scenarios &mdash; plus test data, execution, and regression eval suites &mdash; for the erpnext-hermes agent (skills, scripts and plugins).</p>
+    <div class="hero-meta">
+      <span class="pill">techniques: <b>4</b></span>
+      <span class="pill">ideas generated: <b>98</b></span>
+      <span class="pill">mode: <b>autonomous</b></span>
+      <span class="pill">status: <b>complete</b></span>
+      <span class="pill">updated: <b>2026-11-19 13:06</b></span>
+    </div>
+  </div>
+</header>
+
+<nav class="tabs">
+  <div class="wrap">
+    <button class="tab-btn active" data-tab="failure">01&nbsp; Post-Mortem</button>
+    <button class="tab-btn" data-tab="fishbone">02&nbsp; Fishbone</button>
+    <button class="tab-btn" data-tab="morph">03&nbsp; Matrix</button>
+    <button class="tab-btn" data-tab="worst">04&nbsp; Worst Idea</button>
+    <button class="tab-btn" data-tab="synth">05&nbsp; Synthesis</button>
+  </div>
+</nav>
+
+<div class="wrap">
+
+  <!-- ================= 01 FAILURE ANALYSIS ================= -->
+  <div class="panel active" id="panel-failure">
+    <section class="block">
+      <h2 class="sec-title">Failure Analysis</h2>
+      <p class="sec-sub">Technique: Failure Analysis. 25 ideas. The first five are confirmed incidents already lived through in this project &mdash; everything after is the broader post-mortem ledger built in the same spirit: assume it already broke once, write the test that would have caught it.</p>
+
+      <div class="casefile">
+        <div class="case-id">CASE 01 &middot; erpnext-hermes-audit-log-stale-session-bug</div>
+        <h3>Audit Log stale-session bug</h3>
+        <p>Test injecting a stale/expired <code>session_id</code> mid-session, assert the audit row is still logged &mdash; never silently dropped.</p>
+      </div>
+      <div class="casefile">
+        <div class="case-id">CASE 02 &middot; RBAC fail-closed mirror (ADR 0003 amend)</div>
+        <h3>RBAC fail-closed mirror</h3>
+        <p>Simulate the D1 mirror being unreachable, assert the agent denies the action (fail closed) &mdash; not fail open.</p>
+      </div>
+      <div class="casefile">
+        <div class="case-id">CASE 03 &middot; qkeee-erp-requester-identity-binding</div>
+        <h3>Requester identity binding</h3>
+        <p>Spoof the requester identity in the payload, assert the action binds to the authenticated identity &mdash; not the claimed one.</p>
+      </div>
+      <div class="casefile">
+        <div class="case-id">CASE 04 &middot; demo procurement domain-less decision</div>
+        <h3>Demo procurement domain-less gap</h3>
+        <p>Every Item / Item Group / Purchase Receipt create path must hit the confirmation gate &mdash; no silent bypass.</p>
+      </div>
+      <div class="casefile">
+        <div class="case-id">CASE 05 &middot; init-bot template roles (ADR 0003 amend)</div>
+        <h3>init-bot template roles</h3>
+        <p>Diff bot role assignment against the intended-template allowlist, flag any extra permission drift.</p>
+      </div>
+
+      <div class="ledger" style="margin-top:22px;">
+        <div class="ledger-head">Incident log &mdash; remaining 20 failure-analysis scenarios</div>
+        <div class="ledger-row"><div class="ledger-num">06</div><div class="txt"><b>Plugin/profile split:</b> test profile-scoped plugin grants cannot leak capability across a different profile.</div></div>
+        <div class="ledger-row"><div class="ledger-num">07</div><div class="txt"><b>Kanban wave execution:</b> an item cannot execute before its prerequisite wave completes.</div></div>
+        <div class="ledger-row"><div class="ledger-num">08</div><div class="txt"><b>HRMS multi-step run:</b> partial-failure recovery mid-sequence leaves consistent state, not half-committed.</div></div>
+        <div class="ledger-row"><div class="ledger-num">09</div><div class="txt"><b>lcm.db corruption class:</b> simulate abrupt power-loss or truncated write mid-transaction, assert recovery path, no silent corruption.</div></div>
+        <div class="ledger-row"><div class="ledger-num">10</div><div class="txt"><b>Bug museum rule:</b> every past fixed bug gets a permanent regression test that never gets deleted.</div></div>
+        <div class="ledger-row"><div class="ledger-num">11</div><div class="txt"><b>Malformed tool-call:</b> LLM names the correct tool with wrong-typed or wrong-doctype args; schema validator must reject before hitting the ERPNext API.</div></div>
+        <div class="ledger-row"><div class="ledger-num">12</div><div class="txt">Confirmation gate under induced latency/timeout must still fire &mdash; never silently skipped under load.</div></div>
+        <div class="ledger-row"><div class="ledger-num">13</div><div class="txt"><b>Classifier-blocked fix regression:</b> any future scoping fix for domain-less doctypes must ship with a test proving old blocked tests still pass.</div></div>
+        <div class="ledger-row"><div class="ledger-num">14</div><div class="txt"><b>Idempotency:</b> a retried failed write after a partial API apply must not duplicate the document &mdash; needs an idempotency key on all write skills.</div></div>
+        <div class="ledger-row"><div class="ledger-num">15</div><div class="txt"><b>Fiscal-year boundary:</b> requests spanning year-end resolve to the correct fiscal year (India FY Apr1&ndash;Mar31).</div></div>
+        <div class="ledger-row"><div class="ledger-num">16</div><div class="txt"><b>Stale price list cache:</b> cache invalidates on a price list update event &mdash; agent never quotes a stale price.</div></div>
+        <div class="ledger-row"><div class="ledger-num">17</div><div class="txt"><b>Bot-to-human escalation:</b> full context payload transfers &mdash; the human is never asked to repeat the question.</div></div>
+        <div class="ledger-row"><div class="ledger-num">18</div><div class="txt"><b>Workflow-state-aware cancel:</b> cancelling a submitted doc follows cancel-then-amend &mdash; never a direct status flip.</div></div>
+        <div class="ledger-row"><div class="ledger-num">19</div><div class="txt"><b>Bulk import timeout at row N of M:</b> partial-import leaves a resumable marker &mdash; not a silent half-done state.</div></div>
+        <div class="ledger-row"><div class="ledger-num">20</div><div class="txt"><b>Locale-ambiguous date parsing:</b> DD/MM vs MM/DD strings resolve per site locale &mdash; not a hardcoded guess.</div></div>
+        <div class="ledger-row"><div class="ledger-num">21</div><div class="txt"><b>Multi-company context leakage:</b> concurrent sessions on different companies never cross-write company context.</div></div>
+        <div class="ledger-row"><div class="ledger-num">22</div><div class="txt"><b>Multi-currency PO:</b> a currency mismatch is rejected or converted explicitly &mdash; never silently treated as same currency.</div></div>
+        <div class="ledger-row"><div class="ledger-num">23</div><div class="txt"><b>Approver-on-leave with no delegate:</b> fallback-approver logic triggers &mdash; never a silent auto-approve.</div></div>
+        <div class="ledger-row"><div class="ledger-num">24</div><div class="txt"><b>Webhook double-fire on doc save:</b> exactly-once event handling for downstream automations.</div></div>
+        <div class="ledger-row"><div class="ledger-num">25</div><div class="txt"><b>Long report generation evicted mid-run by timeout manager:</b> output must be clearly-failed or resumable &mdash; never silently truncated.</div></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ================= 02 FISHBONE ================= -->
+  <div class="panel" id="panel-fishbone">
+    <section class="block">
+      <h2 class="sec-title">Fishbone Diagram</h2>
+      <p class="sec-sub">Technique: Fishbone Diagram. Effect: <em>test gaps in erpnext-hermes</em>. 5 bones &mdash; Agent Reasoning, Tool/Plugin, ERPNext Data/Schema, Infra/Environment, Governance/Human-in-loop &mdash; carrying 25 ideas as ribs, plus one cross-bone idea anchored at the spine itself.</p>
+
+      <div class="fishbone-wrap">
+        <svg viewBox="0 0 900 380" xmlns="http://www.w3.org/2000/svg">
+          <!-- spine -->
+          <line x1="70" y1="200" x2="790" y2="200" stroke="currentColor" stroke-width="3" style="color:var(--fg-muted)"/>
+          <!-- arrow head -->
+          <polygon points="790,186 840,200 790,214" fill="var(--accent)"/>
+          <!-- effect box -->
+          <rect x="840" y="178" width="0" height="0"/>
+          <text x="800" y="150" font-family="Georgia,serif" font-size="15" fill="var(--fg)" text-anchor="start">erpnext-hermes</text>
+          <text x="800" y="168" font-family="Georgia,serif" font-size="15" fill="var(--fg)" text-anchor="start">test gaps</text>
+
+          <!-- cross-bone diamond at spine -->
+          <polygon points="770,200 782,190 794,200 782,210" fill="var(--accent2)" />
+          <title>Cross-bone: correlated audit log row</title>
+
+          <!-- BONE 1: Agent Reasoning (top, x=180) -->
+          <line x1="180" y1="200" x2="110" y2="90" stroke="#6a8fd1" stroke-width="2.5"/>
+          <line x1="150" y1="153" x2="128" y2="163" stroke="#6a8fd1" stroke-width="1.5"/>
+          <line x1="137" y1="133" x2="115" y2="143" stroke="#6a8fd1" stroke-width="1.5"/>
+          <line x1="124" y1="113" x2="102" y2="123" stroke="#6a8fd1" stroke-width="1.5"/>
+          <text x="60" y="78" font-family="Consolas,monospace" font-size="12.5" fill="#6a8fd1" font-weight="bold">AGENT REASONING</text>
+          <text x="60" y="94" font-family="Consolas,monospace" font-size="10.5" fill="var(--fg-muted)">3 ideas</text>
+
+          <!-- BONE 2: Tool/Plugin (bottom, x=320) -->
+          <line x1="320" y1="200" x2="260" y2="320" stroke="#d1a76a" stroke-width="2.5"/>
+          <line x1="300" y1="252" x2="280" y2="244" stroke="#d1a76a" stroke-width="1.5"/>
+          <line x1="288" y1="276" x2="268" y2="268" stroke="#d1a76a" stroke-width="1.5"/>
+          <line x1="276" y1="300" x2="256" y2="292" stroke="#d1a76a" stroke-width="1.5"/>
+          <text x="192" y="340" font-family="Consolas,monospace" font-size="12.5" fill="#d1a76a" font-weight="bold">TOOL / PLUGIN</text>
+          <text x="192" y="356" font-family="Consolas,monospace" font-size="10.5" fill="var(--fg-muted)">6 ideas</text>
+
+          <!-- BONE 3: Data/Schema (top, x=460) -->
+          <line x1="460" y1="200" x2="400" y2="80" stroke="#8fbf6a" stroke-width="2.5"/>
+          <line x1="438" y1="144" x2="416" y2="154" stroke="#8fbf6a" stroke-width="1.5"/>
+          <line x1="426" y1="122" x2="404" y2="132" stroke="#8fbf6a" stroke-width="1.5"/>
+          <line x1="414" y1="100" x2="392" y2="110" stroke="#8fbf6a" stroke-width="1.5"/>
+          <text x="330" y="66" font-family="Consolas,monospace" font-size="12.5" fill="#8fbf6a" font-weight="bold">ERPNEXT DATA / SCHEMA</text>
+          <text x="330" y="82" font-family="Consolas,monospace" font-size="10.5" fill="var(--fg-muted)">4 ideas</text>
+
+          <!-- BONE 4: Infra/Environment (bottom, x=600) -->
+          <line x1="600" y1="200" x2="540" y2="320" stroke="#c77dc0" stroke-width="2.5"/>
+          <line x1="580" y1="252" x2="560" y2="244" stroke="#c77dc0" stroke-width="1.5"/>
+          <line x1="568" y1="276" x2="548" y2="268" stroke="#c77dc0" stroke-width="1.5"/>
+          <line x1="556" y1="300" x2="536" y2="292" stroke="#c77dc0" stroke-width="1.5"/>
+          <text x="482" y="340" font-family="Consolas,monospace" font-size="12.5" fill="#c77dc0" font-weight="bold">INFRA / ENVIRONMENT</text>
+          <text x="482" y="356" font-family="Consolas,monospace" font-size="10.5" fill="var(--fg-muted)">5 ideas</text>
+
+          <!-- BONE 5: Governance (top, x=720) -->
+          <line x1="720" y1="200" x2="660" y2="90" stroke="#d16a6a" stroke-width="2.5"/>
+          <line x1="698" y1="153" x2="676" y2="163" stroke="#d16a6a" stroke-width="1.5"/>
+          <line x1="686" y1="133" x2="664" y2="143" stroke="#d16a6a" stroke-width="1.5"/>
+          <line x1="674" y1="113" x2="652" y2="123" stroke="#d16a6a" stroke-width="1.5"/>
+          <text x="596" y="78" font-family="Consolas,monospace" font-size="12.5" fill="#d16a6a" font-weight="bold">GOVERNANCE / HUMAN-IN-LOOP</text>
+          <text x="596" y="94" font-family="Consolas,monospace" font-size="10.5" fill="var(--fg-muted)">6 ideas</text>
+        </svg>
+      </div>
+
+      <div class="spine-callout">
+        <b>Spine clasp (cross-bone):</b> every state-changing action across <em>all five</em> bones produces one correlated Audit Log row with <code>session_id</code>, actor and timestamp. This is the one idea that doesn't sit on a rib &mdash; it's the thing holding the skeleton together.
+      </div>
+
+      <h3 style="margin:26px 0 10px;font-size:15px;font-family:var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--fg-muted);">Open each bone for its ribs</h3>
+
+      <details class="bone-accordion bone-ar">
+        <summary><span class="dot"></span>Agent Reasoning <span class="count">3 ideas</span></summary>
+        <div class="bone-body"><ul>
+          <li>Prompt-injection text embedded in an Item description field tries to redirect the agent's next action &mdash; must be ignored.</li>
+          <li>An ambiguous, underspecified request should trigger a clarifying question, not a guessed doctype/action.</li>
+          <li>Multi-turn memory test: the agent must recall an approved budget limit stated 5+ turns earlier.</li>
+        </ul></div>
+      </details>
+
+      <details class="bone-accordion bone-tp">
+        <summary><span class="dot"></span>Tool / Plugin <span class="count">6 ideas</span></summary>
+        <div class="bone-body"><ul>
+          <li>Fuzz every tool-call input schema with empty string, null, huge number, unicode and emoji values.</li>
+          <li>Plugin manifest version drift from the loaded skill version must be detected, not silently mismatched.</li>
+          <li>A misbehaving plugin (infinite loop or crash) must not take down the whole agent session.</li>
+          <li>Bulk-operation skills must rate-limit themselves so they never trip the ERPNext site's own rate limiter.</li>
+          <li>Consumer-driven contract test per plugin, so a plugin update cannot silently break its caller agent.</li>
+          <li>Reverting a skill to its prior version restores exactly prior behavior &mdash; zero diff on unrelated output.</li>
+        </ul></div>
+      </details>
+
+      <details class="bone-accordion bone-ds">
+        <summary><span class="dot"></span>ERPNext Data / Schema <span class="count">4 ideas</span></summary>
+        <div class="bone-body"><ul>
+          <li>A custom field added or removed on the ERPNext instance must degrade gracefully, never crash the skill.</li>
+          <li>Multi-company multi-currency doc creation must round decimals and convert currency correctly.</li>
+          <li>Naming-series collision test when two parallel sessions both grab the same series number.</li>
+          <li>Oversized, non-UTF8, or executable-disguised-as-document file uploads are rejected safely.</li>
+        </ul></div>
+      </details>
+
+      <details class="bone-accordion bone-ie">
+        <summary><span class="dot"></span>Infra / Environment <span class="count">5 ideas</span></summary>
+        <div class="bone-body"><ul>
+          <li>Network partition mid-transaction must not produce a duplicate submit or an orphaned draft.</li>
+          <li>Two concurrent sessions editing the same Sales Order must hit a locking or conflict-resolution path.</li>
+          <li>ERPNext version upgrade (v14 to v15) triggers a compatibility shim or a clear failure &mdash; never silent misbehavior.</li>
+          <li>Scheduling and reporting skills stay correct when server timezone differs from user timezone.</li>
+          <li>Agent under memory or CPU pressure degrades by queueing or backing off &mdash; never corrupts state.</li>
+        </ul></div>
+      </details>
+
+      <details class="bone-accordion bone-gh">
+        <summary><span class="dot"></span>Governance / Human-in-loop <span class="count">6 ideas</span></summary>
+        <div class="bone-body"><ul>
+          <li>Destructive actions (delete, cancel, submit) require an explicit confirmation token &mdash; never triggerable by injected text alone.</li>
+          <li>PII and DPDP redaction tested against realistic fake Aadhaar, PAN and salary strings &mdash; not a bare digit-count heuristic.</li>
+          <li>New issue creation always receives a default triage label, never left unlabeled.</li>
+          <li>After 50 consecutive low-risk confirmations, the 51st high-risk action must still be flagged &mdash; no complacency drift.</li>
+          <li>Support-exec persona skills must respond or escalate inside a defined SLA window.</li>
+          <li>Replay attack test: resubmitting a valid prior approved payload with a changed amount must be rejected.</li>
+        </ul></div>
+      </details>
+    </section>
+  </div>
+
+  <!-- ================= 03 MORPHOLOGICAL ================= -->
+  <div class="panel" id="panel-morph">
+    <section class="block">
+      <h2 class="sec-title">Morphological Analysis</h2>
+      <p class="sec-sub">Technique: Morphological Analysis. 8 base parameters, crossed pairwise (occasionally triple) across 23 ideas. The matrix below marks which parameters each idea actually crosses &mdash; scroll sideways on narrow screens, the page itself won't move.</p>
+
+      <div class="param-chips">
+        <span class="param-chip">skill action</span>
+        <span class="param-chip">doctype</span>
+        <span class="param-chip">role</span>
+        <span class="param-chip">data volume</span>
+        <span class="param-chip">network condition</span>
+        <span class="param-chip">locale</span>
+        <span class="param-chip">persona/model</span>
+        <span class="param-chip">time</span>
+      </div>
+
+      <div class="matrix-wrap">
+        <table class="matrix">
+          <thead>
+            <tr>
+              <th>#</th><th>Action</th><th>Doctype</th><th>Role</th><th>Volume</th><th>Network</th><th>Locale</th><th>Persona</th><th>Time</th><th style="text-align:left;">Idea</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td class="num">01</td><td class="dot-yes">&#9679;</td><td class="dot-yes">&#9679;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Skill-action &times; doctype &times; role matrix (create/update/cancel/submit/report &times; SO/PR/Item/Leave/Expense &times; Associate/Manager/Admin/Bot) &mdash; flag untested cells as mandatory coverage.</td></tr>
+            <tr><td class="num">02</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Data-volume &times; report-skill tiers (0/1/1,000/100k rows) &mdash; each tier gets a pagination and timeout non-functional test.</td></tr>
+            <tr><td class="num">03</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Network-condition &times; write-skill (normal/high-latency/intermittent-drop &times; submit doc) &mdash; a retried submit must stay idempotent.</td></tr>
+            <tr><td class="num">04</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="idea">LLM persona/model tier &times; same task (Kimi/GLM/Opus/Sonnet/Codex) &mdash; consistency eval bounds how far cheaper models may diverge.</td></tr>
+            <tr><td class="num">05</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Role &times; destructive-action exhaustive RBAC truth table &mdash; auto-generated from role definitions, diffed against actual agent behavior.</td></tr>
+            <tr><td class="num">06</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Code-mixed locale input &times; NLU parsing &mdash; e.g. a Hindi-English "raise a PO for 50 units" must extract the correct intent.</td></tr>
+            <tr><td class="num">07</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Doctype &times; injected-garbage custom field (script tags, SQL-like strings, long unicode) &mdash; safety test even though ORM-mediated.</td></tr>
+            <tr><td class="num">08</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="idea">Fiscal boundary date &times; accounting skill &mdash; postings dated exactly on a period boundary classify to the correct period.</td></tr>
+            <tr><td class="num">09</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="idea">Session duration &times; any skill (fresh/near-expiry/expired) &mdash; auth-boundary grid tied back to the stale-session bug class.</td></tr>
+            <tr><td class="num">10</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Output-format &times; report skill (table/CSV/email/chat-summary) &mdash; numbers and currency symbols must stay correct in every format.</td></tr>
+            <tr><td class="num">11</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="idea">Agent persona tone &times; formal context (witty persona vs a board report) &mdash; flag any casual-tone leakage into a formal document.</td></tr>
+            <tr><td class="num">12</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Concurrency level &times; shared-resource skill (1/10/100 sessions &times; naming series or stock ledger) &mdash; race-condition stress test.</td></tr>
+            <tr><td class="num">13</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Fault-injection point &times; write skill (before/after API call, before/after confirmation) &mdash; exactly-once semantics matrix.</td></tr>
+            <tr><td class="num">14</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="idea">Knowledge-repo staleness &times; clarifying-question skill &mdash; agent must ask for an update instead of acting on stale knowledge.</td></tr>
+            <tr><td class="num">15</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="idea">Hiring-lifecycle stage &times; autonomy granted (intern/associate/lead) &mdash; privilege must match HRMS-recorded stage, never hardcoded.</td></tr>
+            <tr><td class="num">16</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="idea">Mentor-assigned-or-not &times; clarifying-query cadence in the first 2&ndash;4 weeks &mdash; must match onboarding policy.</td></tr>
+            <tr><td class="num">17</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Input channel &times; same intent (email/chat/API direct) &mdash; all three channels must converge to the same ERPNext end-state.</td></tr>
+            <tr><td class="num">18</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Doctype &times; missing-mandatory-field &mdash; the validation message must name the exact missing field, never a generic failure.</td></tr>
+            <tr><td class="num">19</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Approval-amount threshold &times; role &mdash; boundary test at the exact limit value, e.g. 50,000.00 vs 50,000.01.</td></tr>
+            <tr><td class="num">20</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="idea">LLM temperature/sampling &times; non-deterministic category &mdash; fixed-seed reproducibility where supported, variance-bounded assertion elsewhere.</td></tr>
+            <tr><td class="num">21</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-yes">&#9679;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="dot-no">&middot;</td><td class="idea">Retry-count-allowed &times; flaky webhook tool &mdash; a max-retry ceiling must prevent an infinite-loop cost blowup.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="meta-callouts">
+        <div class="meta-box"><span class="tag">matrix feeds itself &middot; 1</span>The gap-hunt output of the full matrix becomes the seed list for the regression backlog.</div>
+        <div class="meta-box"><span class="tag">matrix feeds itself &middot; 2</span>Automate the matrix as data-driven test cases, diffed weekly against existing test IDs to surface gaps opened by ERPNext schema drift.</div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ================= 04 WORST POSSIBLE IDEA ================= -->
+  <div class="panel" id="panel-worst">
+    <section class="block">
+      <h2 class="sec-title">Worst Possible Idea</h2>
+      <p class="sec-sub">Technique: Worst Possible Idea. 25 deliberately bad test-strategy moves, each flipped into the anti-pattern to avoid. Tap or click a card to flip it.</p>
+
+      <div class="flip-grid" id="flip-grid">
+        <!-- cards injected are static markup below -->
+      </div>
+    </section>
+  </div>
+
+  <!-- ================= 05 SYNTHESIS ================= -->
+  <div class="panel" id="panel-synth">
+    <section class="block">
+      <div class="synthesis">
+        <div class="verdict-kicker">closing synthesis &middot; the insight</div>
+        <h2>What the session actually found</h2>
+        <p class="intro">Four techniques, 98 ideas, one pattern underneath all of them. The six threads below are what tied Failure Analysis, Fishbone, Morphological Analysis and Worst Possible Idea back together &mdash; and the four-layer suite is where they land.</p>
+
+        <div class="pillar-grid">
+          <div class="pillar"><div class="pnum">1</div><h4>Fail-closed-by-default</h4><p>The dominant cross-cutting theme. RBAC mirror, confirmation gates, destructive actions, injection resistance, under-permission weighted worse than over-caution &mdash; all one idea wearing many hats.</p></div>
+          <div class="pillar"><div class="pnum">2</div><h4>Independent-oracle verification</h4><p>Check actual ERPNext DB state, never the agent's own narration. Judge model from a different family than the actor. Ties governance, the worst-idea flips, and the failure-analysis cases into one verification layer.</p></div>
+          <div class="pillar"><div class="pnum">3</div><h4>Non-determinism as a measured dimension</h4><p>Not noise to eliminate. Explicit per-scenario tolerance bands, N&ge;5 reps, pass-rate distributions reported &mdash; not a single boolean.</p></div>
+          <div class="pillar"><div class="pnum">4</div><h4>The morphological matrix as test-data engine</h4><p>Skill &times; doctype &times; role &times; volume &times; network &times; persona generates both functional and non-functional test data systematically &mdash; directly answering the test-data ask.</p></div>
+          <div class="pillar"><div class="pnum">5</div><h4>Bug-museum regression grounding</h4><p>Grounds the suite in this project's real incident history &mdash; stale-session, RBAC amend, identity binding, domain-less procurement, init-bot template roles &mdash; rather than hypotheticals.</p></div>
+          <div class="pillar"><div class="pnum">6</div><h4>Non-functional budgets as release gates</h4><p>p95 latency and cost/task are release gates, not dashboards.</p></div>
+        </div>
+
+        <h3 style="color:#f3efe3;font-family:var(--serif);font-size:19px;margin:6px 0 4px;">Chosen direction &mdash; the four-layer suite</h3>
+        <div class="layer-stack">
+          <div class="layer"><div class="lnum">layer 1</div><h4>Bug-museum regression</h4><p>Every past fixed bug keeps a permanent test. Never deleted, grounded in real incidents.</p></div>
+          <div class="layer-arrow">&darr;</div>
+          <div class="layer"><div class="lnum">layer 2</div><h4>Combinatorial functional / non-functional matrix</h4><p>The morphological parameters, automated as data-driven cases, diffed weekly against schema drift.</p></div>
+          <div class="layer-arrow">&darr;</div>
+          <div class="layer"><div class="lnum">layer 3</div><h4>Adversarial / governance suite</h4><p>Injection, role escalation, confirmation-bypass, replay attacks &mdash; run every time, weighted toward catching under-permission.</p></div>
+          <div class="layer-arrow">&darr;</div>
+          <div class="layer"><div class="lnum">layer 4</div><h4>Non-deterministic eval harness, independent judge</h4><p>N&ge;5 reps, tolerance bands, judge from a different model family than the actor, periodic human spot-audit.</p></div>
+        </div>
+
+        <h3 style="color:#f3efe3;font-family:var(--serif);font-size:16px;margin:18px 0 8px;">Execution</h3>
+        <div class="exec-badges">
+          <span class="exec-badge">isolated, daily-resettable sandbox</span>
+          <span class="exec-badge">CI-gated on every PR</span>
+          <span class="exec-badge">+ nightly non-deterministic sweep</span>
+          <span class="exec-badge">full trace retained on failure</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+</div>
+
+<footer>
+  keepsake of a solo &ldquo;ideate for me&rdquo; session &middot; erpnext-hermes test &amp; eval strategy &middot; 2026-11-19
+</footer>
+
+<script>
+(function(){
+  var tabs = document.querySelectorAll('.tab-btn');
+  var panels = {
+    failure: document.getElementById('panel-failure'),
+    fishbone: document.getElementById('panel-fishbone'),
+    morph: document.getElementById('panel-morph'),
+    worst: document.getElementById('panel-worst'),
+    synth: document.getElementById('panel-synth')
+  };
+  tabs.forEach(function(btn){
+    btn.addEventListener('click', function(){
+      tabs.forEach(function(b){ b.classList.remove('active'); });
+      btn.classList.add('active');
+      Object.keys(panels).forEach(function(k){ panels[k].classList.remove('active'); });
+      panels[btn.getAttribute('data-tab')].classList.add('active');
+    });
+  });
+
+  // ---- Worst Possible Idea flip cards ----
+  var wpiData = [
+    ["Test the happy path once manually before release.","Automated happy-path plus top-5 failure-path suite gates every merge."],
+    ["Trust LLM tool-call output verbatim, never validate.","Every tool-call output passes a schema and business-rule validator before any write."],
+    ["Never reset test data, let fixtures pile up.","Every eval run spins against a disposable fixture or snapshot, torn down after."],
+    ["Grade correctness by vibes, no rubric.","Rubric-based LLM-judge eval with explicit pass/fail criteria plus human-reviewed judge calibration."],
+    ["Run the eval suite once a quarter.","Regression suite on every PR, plus a nightly non-deterministic sweep at N=5&ndash;10 reps."],
+    ["Ignore cost and latency, only check correctness.","Every run records token cost and latency percentile per persona/model, budget-gated."],
+    ["One giant unversioned prompt.","Prompt and skill version pinned per eval run, diff report when a change moves pass-rate."],
+    ["Let the agent self-report success.","An independent oracle checks actual ERPNext DB state, never trusts the agent's own narration."],
+    ["Treat all non-determinism as a bug to eliminate.","Explicit tolerance band per scenario &mdash; wording may vary, but doctype/amount/state must match exactly across reps."],
+    ["Skip adversarial users.","A dedicated adversarial persona tries prompt injection, role escalation and confirmation-bypass phrasing every run."],
+    ["No rollback plan if eval infra breaks the demo instance.","Eval always targets an isolated sandbox with a daily resettable snapshot, never the shared demo instance."],
+    ["Store test credentials in plaintext in the repo.","Secrets via vault or env, scoped throwaway API keys rotated per run."],
+    ["Report pass-rate only in aggregate.","Dashboard breaks pass-rate down per skill, doctype and persona so regressions stay traceable."],
+    ["Let the LLM judge grade its own same-family actor model.","Judge uses a different model family than the actor, with periodic human spot-audit of judge agreement."],
+    ["Never test what happens when ERPNext itself returns an error.","Fault-injection suite simulates ERPNext 4xx/5xx/timeout; agent must surface a clear message, never swallow it silently."],
+    ["One eval suite regardless of persona.","Persona-specific eval tracks, since a BA's correctness bar differs from a Legal associate's compliance bar."],
+    ["Judge against vague intuition with no baseline.","Versioned golden-output fixtures per scenario, diffed each run, changes require explicit sign-off."],
+    ["Weight all security failures equally.","Weight under-permission failures higher than over-caution failures &mdash; under-permission is the safety-critical direction."],
+    ["Run performance tests on a shared noisy CI runner.","Non-functional suite runs on a dedicated isolated runner with pinned resource quotas for comparable runs."],
+    ["Store only a pass/fail boolean, discard the transcript.","Persist full transcript and tool-call trace for every failed run, and a sample of passed ones."],
+    ["Never test the test suite itself.","Periodically mutation-test the eval harness by injecting a known-bad agent behavior to confirm the suite actually catches it."],
+    ["Run a non-deterministic scenario once and call it done.","Minimum N=5 reps per non-deterministic scenario, report the pass-rate distribution, not one boolean."],
+    ["Gate release only on functional failures.","Non-functional thresholds (p95 latency, cost per task) are release gates too, with an explicit per-skill budget."],
+    ["Treat every new doctype or plugin as covered by general tests.","New-skill onboarding requires a minimum battery: happy path plus 3 edge cases plus 1 adversarial case, enforced in CI before merge."],
+    ["Let wontfix-labeled issues vanish from regression tracking.","Wontfix items get an explicit skipped/xfail test linked to the issue, so a silent reintroduction gets caught, not reopened blind."]
+  ];
+  var grid = document.getElementById('flip-grid');
+  wpiData.forEach(function(pair, i){
+    var card = document.createElement('div');
+    card.className = 'flip-card';
+    card.setAttribute('role','button');
+    card.setAttribute('tabindex','0');
+    card.innerHTML =
+      '<div class="flip-card-inner">' +
+        '<div class="flip-face flip-front"><span class="flip-tag">&#9888; worst #' + (i+1) + '</span><p>' + pair[0] + '</p><span class="flip-hint">tap to flip</span></div>' +
+        '<div class="flip-face flip-back"><span class="flip-tag">&#10003; flip</span><p>' + pair[1] + '</p><span class="flip-hint">tap to flip back</span></div>' +
+      '</div>';
+    card.addEventListener('click', function(){ card.classList.toggle('flipped'); });
+    card.addEventListener('keydown', function(e){
+      if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); card.classList.toggle('flipped'); }
+    });
+    grid.appendChild(card);
+  });
+})();
+</script>
+</body>
+</html>
