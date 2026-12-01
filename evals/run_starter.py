@@ -167,6 +167,8 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
         return body()
     finally:
         if turn_log:
+            if not row["status"]:  # the case died before it set a verdict (for example an unexpected exception)
+                row.update(status="ERROR", reason=row["reason"] or "case ended without a verdict")
             turn_log.emit("case.end", case_id=sc.id, status=row["status"], reason=row["reason"], reps=row["reps"])
 
 
@@ -222,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     # An offline log is disposable, so it restarts each run. A live log is evidence: append, and tag with run_id.
     run_timeout = float(os.environ.get("EVAL_RUN_TIMEOUT", 1200))
     todo = [(sc, r) for sc in scenarios for r in rq.resolve(sc.requester, all_requesters=a.all_requesters)]
-    turn_log = TurnLog(out_dir / "turns.jsonl", fresh=a.dry_run, run_id=adapter.run_id,
+    turn_log = TurnLog(out_dir / "turns.jsonl", fresh=True, run_id=adapter.run_id,
                        mode="offline_dry_run" if a.dry_run else "live", run_cap=run_timeout, total_cases=len(todo))
     run_deadline = time.monotonic() + run_timeout
     turn_log.emit("run.start", total_cases=len(todo), run_cap_s=run_timeout)

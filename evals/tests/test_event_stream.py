@@ -76,3 +76,20 @@ def test_stall_watcher_reports_without_killing_and_resets_on_activity(tmp_path):
     assert "STALLED" not in (tmp_path / "STATUS.md").read_text()
     log.emit("run.end")
     log.stop_watcher()
+
+
+def test_status_counts_rep_verdicts_before_case_ends(tmp_path):
+    log = TurnLog(tmp_path / "turns.jsonl", fresh=True, run_id="r", total_cases=1)
+    log.emit("run.start")
+    log.emit("case.start", case_id="X", rep=None)
+    log.emit("turn.start", case_id="X", rep=0)
+    log.emit("turn.end", case_id="X", rep=0, status="PASS")
+    st = (tmp_path / "STATUS.md").read_text()
+    assert "rep verdicts: PASS=1" in st and "reps completed: 1" in st
+    assert "cases done: 0/1" in st and "case counts: PASS=0" in st
+
+
+def test_fresh_turnlog_restarts_file_with_single_run_start(tmp_path):
+    for _ in range(2):
+        TurnLog(tmp_path / "turns.jsonl", fresh=True, run_id="r").emit("run.start")
+    assert [e["event"] for e in events(tmp_path)] == ["run.start"]

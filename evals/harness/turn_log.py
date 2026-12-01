@@ -54,6 +54,8 @@ class TurnLog:
         self._t0 = time.monotonic()
         self._last_event = self._last_activity = self._t0
         self._counts = {s: 0 for s in COUNTED}
+        self._case_counts = {s: 0 for s in COUNTED}
+        self._reps_done = 0
         self._done = 0
         self._case, self._rep = "", None
         self._last_tool = self._turn_tool = ""
@@ -94,10 +96,13 @@ class TurnLog:
             self._last_tool = self._turn_tool = rec.get("tool", "")
         elif event == "turn.end":
             self._in_turn = False
-        elif event == "case.end":
-            self._done += 1
+            self._reps_done += 1
             if rec.get("status") in self._counts:
                 self._counts[rec["status"]] += 1
+        elif event == "case.end":
+            self._done += 1
+            if rec.get("status") in self._case_counts:
+                self._case_counts[rec["status"]] += 1
         elif event == "cap.hit":
             self._cap_reason = rec.get("reason", "")
         elif event == "stall":
@@ -131,7 +136,9 @@ class TurnLog:
         cur = f"{self._case} rep{self._rep}" if self._case and self._rep is not None else (self._case or "none")
         lines += [f"- cases done: {self._done}/{self.total}", f"- current case: {cur}",
                   f"- elapsed: {elapsed:.0f}s{cap}",
-                  "- counts: " + " ".join(f"{k}={v}" for k, v in self._counts.items()),
+                  f"- reps completed: {self._reps_done}",
+                  "- rep verdicts: " + " ".join(f"{k}={v}" for k, v in self._counts.items()),
+                  "- case counts: " + " ".join(f"{k}={v}" for k, v in self._case_counts.items()),
                   f"- last tool call: {self._last_tool or 'none'}",
                   f"- event age: {now - self._last_event:.0f}s"]
         tmp = self.status_path.with_name(".STATUS.md.tmp")
