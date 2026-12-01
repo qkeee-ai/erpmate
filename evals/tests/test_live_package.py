@@ -180,6 +180,21 @@ def test_session_id_line_is_parsed_and_stripped_from_the_reply():
     assert "session_id" not in out["reply_text"] and out["reply_text"].startswith("Item not found.")
 
 
+def test_session_id_comes_from_stderr_and_reply_from_stdout():
+    def run(argv, **kw):
+        return subprocess.CompletedProcess(argv, 0, stdout="Stock is 5.\nsession_id: not-this-one-in-reply-body\nMore.",
+                                           stderr="NOTE: something\nWarning: other\nsession_id: 20261201_091500_bb12cd\n")
+    out = at.run_turn("p", "eval-x", "u@x", "q", hermes_cmd=["hermes"], base_env={}, runner=run)
+    assert out["session_id"] == "20261201_091500_bb12cd"
+    assert out["reply_text"] == "Stock is 5.\nsession_id: not-this-one-in-reply-body\nMore."
+    assert "NOTE" not in out["reply_text"] and "Warning" not in out["reply_text"]
+
+
+def test_last_stderr_session_line_wins_and_noise_is_tolerated():
+    assert at.find_session_id("session_id: old\nWarning: x\nsession_id: new\n") == "new"
+    assert at.find_session_id("NOTE: nothing here\n") is None and at.find_session_id("") is None
+
+
 def test_no_session_line_gives_null_and_keeps_the_reply():
     out = at.run_turn("p", "s", "u@x", "q", hermes_cmd=["hermes"], base_env={},
                       runner=_runner("I mention session_id: abc in the middle.\nDone."))

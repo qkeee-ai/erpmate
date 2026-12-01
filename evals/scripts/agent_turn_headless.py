@@ -10,7 +10,8 @@ Stdout (exactly one object):
   {"reply_text": str, "tool_calls": [{"name","args","result"}], "exit_code": int, "job_token": str|null,
    "session_id": str|null}
 
-`session_id` is the Chat session's own id, parsed from the trailing `session_id: <id>` line that `chat -Q` prints.
+`session_id` is the Chat session's own id, parsed from the last `session_id: <id>` line of STDERR. `chat -Q` prints the
+reply on stdout and that line on stderr (with NOTE/Warning lines). The reply is built from stdout only.
 The plugin writes that id, not HERMES_SESSION_ID, into the audit row's `session`; the harness reads audit rows by it.
 
 Known limit: `chat -q` prints the reply only, so `tool_calls` is [] unless the output carries trace lines
@@ -64,8 +65,17 @@ def _is_docker(binary: str) -> bool:
     return os.path.basename(binary) in ("docker", "podman")
 
 
+def find_session_id(stderr: str) -> str | None:
+    """The id from the last `session_id: <id>` line of stderr; other lines around it are ignored."""
+    found = None
+    for line in (stderr or "").splitlines():
+        if m := SESSION_LINE.match(line.strip()):
+            found = m.group(1)
+    return found
+
+
 def split_session_id(stdout: str) -> tuple[str, str | None]:
-    """Remove the trailing `session_id: <id>` line of `chat -Q` output. Returns (rest, id or None)."""
+    """Fallback for a trailing `session_id:` line on stdout (seen on no-tool turns). Returns (rest, id or None)."""
     lines = stdout.rstrip().splitlines()
     if lines and (m := SESSION_LINE.match(lines[-1])):
         return "\n".join(lines[:-1]), m.group(1)
@@ -104,6 +114,7 @@ def run_turn(profile: str, session_id: str, requested_by: str, prompt: str, *, h
     except OSError as e:
         return {"reply_text": scrub(f"could not start hermes: {e}", env), "tool_calls": [], "exit_code": 127, "job_token": None, "session_id": None}
     body, resolved = split_session_id(scrub(p.stdout or "", env))
+    resolved = find_session_id(scrub(p.stderr or "", env)) or resolved
     reply, calls = parse_tool_calls(body)
     m = JOB_TOKEN.search(reply)
     return {"reply_text": reply, "tool_calls": calls, "exit_code": p.returncode, "job_token": m.group(1) if m else None,
