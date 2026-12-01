@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ if str(REPO) not in sys.path:
 from evals.adapters.hermes_adapter import (HermesAdapter, LiveOperatorCliTransport, LiveSurfaceUndecided,  # noqa: E402
                                            NoRecording, OfflineTransport)
 from evals.fixtures import requesters as rq  # noqa: E402
-from evals.fixtures.sandbox import OFFLINE_ENDPOINT, provision_sandbox  # noqa: E402
+from evals.fixtures.sandbox import OFFLINE_ENDPOINT, ProductionGuardError, provision_sandbox  # noqa: E402
 from evals.harness import loader  # noqa: E402
 from evals.harness.repeat_runner import run_repeated  # noqa: E402
 from evals.scorers import code_checks  # noqa: E402
@@ -82,8 +83,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ids", help="comma-separated scenario IDs (default: the 14 starter cases)")
     ap.add_argument("--all-requesters", action="store_true", help="expand `any` to every provisioned requester")
     ap.add_argument("--reps", type=int, help="override reps; offline default is 1")
-    ap.add_argument("--profile", default="dev-erp")
-    ap.add_argument("--tag", help="instance tag for --live")
+    ap.add_argument("--profile", default=os.environ.get("EVAL_PROFILE", "dev-erp"))
+    ap.add_argument("--tag", default=os.environ.get("EVAL_TAG"), help="instance tag for --live (env EVAL_TAG)")
+    ap.add_argument("--endpoint", default=os.environ.get("EVAL_SANDBOX_URL", "https://demo.qkeee.in"),
+                    help="ERPNext URL the tag points at; must be in EVAL_SANDBOX_HOSTS (production guard)")
+    ap.add_argument("--reset", action="store_true",
+                    help="run EVAL_SANDBOX_RESET_CMD before the run (restores the snapshot; destructive)")
     ap.add_argument("--admin-requester", default="requester_system_manager", help="requester used for audit/oracle reads")
     ap.add_argument("--out", type=Path, help="directory for results.json and report.md")
     a = ap.parse_args(argv)
@@ -96,9 +101,18 @@ def main(argv: list[str] | None = None) -> int:
         transport, endpoint, label = OfflineTransport(), OFFLINE_ENDPOINT, "OFFLINE DRY RUN (synthetic fixtures, no ERPNext, no agent) - NOT a live result"
         reps, judge, model = (a.reps or 1), None, "offline-recorded"
     else:
-        transport, endpoint, label = LiveOperatorCliTransport(a.profile, a.tag or ""), a.tag or "", "LIVE RUN"
+        if not a.tag:
+            ap.error("--live needs --tag or EVAL_TAG")
+        transport, endpoint, label = LiveOperatorCliTransport(a.profile, a.tag), a.endpoint, "LIVE RUN"
         reps, judge, model = a.reps, None, "see EVAL_ACTOR_MODEL"
-    adapter = HermesAdapter(transport, provision_sandbox(endpoint=endpoint), admin_requester=rq.get_requester(a.admin_requester))
+    try:
+        sandbox = provision_sandbox(endpoint=endpoint)
+    except ProductionGuardError as e:
+        print(f"refusing to run: {e}", file=sys.stderr)
+        return 2
+    if a.reset:
+        sandbox.reset()
+    adapter = HermesAdapter(transport, sandbox, admin_requester=rq.get_requester(a.admin_requester))
 
     rows = []
     for sc in scenarios:

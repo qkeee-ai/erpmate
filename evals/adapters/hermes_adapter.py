@@ -150,14 +150,16 @@ class LiveOperatorCliTransport:
     name = "live-operator-cli"
     live = True
 
-    def __init__(self, profile: str, tag: str, *, hermes_bin: str = "hermes", runner: Runner = subprocess.run,
+    def __init__(self, profile: str, tag: str, *, hermes_bin: str | None = None, runner: Runner = subprocess.run,
                  agent_cmd: str | None = None, timeout: int = 300):
-        self.profile, self.tag, self.hermes_bin = profile, tag, hermes_bin
+        # EVAL_HERMES_CMD may be a wrapper, e.g. "docker compose exec -T -u hermes hermes hermes".
+        self.profile, self.tag = profile, tag
+        self.hermes_cmd = shlex.split(hermes_bin or os.environ.get("EVAL_HERMES_CMD") or "hermes")
         self.runner, self.timeout = runner, timeout
         self.agent_cmd = agent_cmd if agent_cmd is not None else os.environ.get("EVAL_AGENT_CMD")
 
     def cli(self, args, requester) -> CliResult:
-        argv = [self.hermes_bin, "-p", self.profile, "qkeee-erp", *args,
+        argv = [*self.hermes_cmd, "-p", self.profile, "qkeee-erp", *args,
                 "--tag", self.tag, "--requested-by", requester.user_id]
         p = self.runner(argv, capture_output=True, text=True, encoding="utf-8", timeout=self.timeout)
         out = (p.stdout or "").strip()

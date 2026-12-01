@@ -53,3 +53,6 @@ cron/output/
 .agents/skills/
 .agent/skills/
 skills-lock.json
+
+# eval suite live-run settings (placeholders live in evals/env.eval.example)
+evals/env.eval

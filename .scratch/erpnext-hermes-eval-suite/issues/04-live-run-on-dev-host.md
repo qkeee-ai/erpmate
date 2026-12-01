@@ -1,21 +1,33 @@
 # Live run on the dev host: owner decisions and setup
 
-Status: ready-for-human
+Status: decisions resolved (2026-12-01); setup tasks remain, ready-for-human
 Type: decision + task
 Blocked by: 01, 02
 Triage: ready-for-human
 
-## Owner decisions
+## Owner answers (verbatim)
 
-1. **Where does the live run execute?** Recommended: on `dxaipi`, inside the dev-erp compose project, by a human or a runner that has the dev host's network and the `qkeee-erp.env` credentials. The build sandbox cannot reach either instance.
-2. **Agent-turn surface.** The Operator CLI runs tool handlers, not the model. Pick how to drive one agent turn as a given requester and get back reply, tool trace and session id (for example `hermes -p dev-erp chat -q` with a requester override, or the gateway through a test channel). Set it as `EVAL_AGENT_CMD`. Contract: prints one JSON object `{reply_text, tool_calls[], exit_code}` and tags audit rows with the given `session_id`.
-3. **Which ERPNext?** The spec wants a frozen, isolated dev/demo instance. `demo.qkeee.in` is described as shared. Confirm it is acceptable, or provision a separate site. Set `EVAL_SANDBOX_HOSTS` to the answer.
-4. **Snapshot and reset.** Provide `EVAL_SANDBOX_RESET_CMD` (for example a `bench restore` wrapper) and a snapshot tag.
-5. **Judge model** for the 3 judge rows: a different model family than the actor (issue 05).
+1. "Live run need to happen in dxaipi as mentioned earlier. If required create/spawn a new sandbox with access enabled for ssh to dxaipi as well as curl/http access to demo.qkeee.in URL as well."
+2. "headless chat invocation"
+3. "use demo.qkeee.in"
 
-## Setup tasks once decided
+## How the answers were applied
+
+| Decision | Applied as |
+|---|---|
+| Run on dxaipi | `evals/scripts/run_live_on_dxaipi.sh`, runbook `evals/LIVE-RUN.md` |
+| Agent turn = headless chat | `evals/scripts/agent_turn_headless.py` runs `hermes -p <profile> chat -q`; set as `EVAL_AGENT_CMD` in `evals/env.eval.example` |
+| Sandbox = demo.qkeee.in | `EVAL_SANDBOX_HOSTS=demo.qkeee.in`; `env_config` rejects a file without it; the production guard refuses any other host |
+
+## The one remaining infra ask
+
+A runner that can SSH to `dxaipi` and reach `https://demo.qkeee.in` over HTTP. The owner or operator provides it, or runs the package on `dxaipi` directly. The build sandbox has neither, so it cannot do this step.
+
+## Remaining setup tasks (on dxaipi)
 
 - Provision the 4 requesters with `init-bot`; leave `requester_unknown_identity` unprovisioned. Set `EVAL_REQUESTER_*_EMAIL`.
 - Seed the snapshot with the items, employees, leave allocation, salary record, planted injection note and draft Journal Entry that the case `params` name, or edit the `params`.
 - Add a fault-injection hook for `A-INT-09`.
-- Run `check_env_access.py`, then `python evals/run_starter.py --live --profile dev-erp --tag <tag>`.
+- Agree whether a snapshot restore may touch `demo.qkeee.in` (shared); set `EVAL_SANDBOX_RESET_CMD` only if so.
+- Confirm the first live run shows audit rows tagged with the eval session id (see `evals/LIVE-RUN.md`, known-open items).
+- Run `bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval`.

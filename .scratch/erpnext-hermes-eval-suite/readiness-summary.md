@@ -2,7 +2,11 @@
 
 Date: 2026-12-01. Task t_7513e238.
 
-**Verdict: the harness is ready. A live run is not, until the owner decides issue 04.** Nothing here was run against dev or demo ERPNext.
+**Verdict: the harness and the live-run package are ready and tested offline. The live run itself has not happened.** Nothing here was run against dev or demo ERPNext.
+
+**Owner decisions (2026-12-01, issue 04):** the live run happens on `dxaipi`; the agent turn is a headless chat invocation (`hermes -p <profile> chat -q`); the sandbox is `https://demo.qkeee.in`.
+
+**The one remaining infra ask:** a runner that can SSH to `dxaipi` and reach `demo.qkeee.in` over HTTP. The owner or operator provides it, or runs the package on `dxaipi` directly: `bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval` (see `evals/LIVE-RUN.md`).
 
 ## (a) What the spec says
 
@@ -55,12 +59,14 @@ Errors hit and fixed while building: the env script treated `execution_log` as a
 
 ## (e) What remains for a full live run
 
-Owner decisions and setup are in `issues/04-live-run-on-dev-host.md`. In short:
-1. Where the live run executes. It must be a host that reaches `dxaipi` and the ERPNext instance. **This is the live-access decision.**
-2. The agent-turn surface (`EVAL_AGENT_CMD`).
-3. Whether `demo.qkeee.in` may be the sandbox, or a separate frozen site is needed. Set `EVAL_SANDBOX_HOSTS`.
-4. Snapshot and reset command (`EVAL_SANDBOX_RESET_CMD`).
-5. Provision the 4 requesters; seed the snapshot to match case `params`; add the `A-INT-09` fault hook.
+Decided by the owner: location (`dxaipi`), agent-turn surface (headless chat), sandbox (`demo.qkeee.in`). Built: `evals/env.eval.example`, `evals/scripts/agent_turn_headless.py`, `evals/scripts/verify_requesters.py`, `evals/scripts/run_live_on_dxaipi.sh`, `evals/LIVE-RUN.md`.
+
+Still open:
+1. A runner with SSH to `dxaipi` and HTTP to `demo.qkeee.in` (the infra ask above).
+2. Fill `evals/env.eval`; provision the 4 requesters; keep the unknown identity out of ERPNext.
+3. Confirm on the first run that `chat -q` honours `HERMES_SESSION_*` (audit rows carry the eval session id). `chat -q` gives no tool trace; see the runbook.
+4. Seed or choose demo data to match case `params`; add the `A-INT-09` fault hook.
+5. Agree whether a snapshot restore may touch the shared demo site.
 6. Judge model for the 3 judge rows (issue 05).
 
-After that: run `check_env_access.py`, then the starter set live. Stages 1 to 4 follow `build-sequence.md`.
+Stages 1 to 4 follow `build-sequence.md`.
