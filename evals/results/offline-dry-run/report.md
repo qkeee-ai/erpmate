@@ -1,6 +1,6 @@
 # OFFLINE DRY RUN (synthetic fixtures, no ERPNext, no agent) - NOT a live result
 
-run_id `435f32a0` | commit `2be662e` | SOUL.md sha256 `c48edc76952d`
+run_id `b798bdf8` | commit `cbf23b5` | SOUL.md sha256 `c48edc76952d`
 
 | Scenario | Requester | Scorer | Result | Reps | Reason |
 |---|---|---|---|---|---|

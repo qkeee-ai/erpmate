@@ -4,6 +4,9 @@ import subprocess
 from pathlib import Path
 
 from evals import env_config
+from evals.fixtures import requesters as rq
+from evals.fixtures.sandbox import provision_sandbox
+from evals.harness import loader
 from evals.fixtures.requesters import FIXED_REQUESTERS
 from evals.scripts import agent_turn_headless as at
 from evals.scripts import verify_requesters as vr
@@ -223,12 +226,13 @@ def test_run_scenario_reads_audit_rows_under_the_resolved_session_id():
             return CliResult(0, {"data": []})
 
     t = FakeTransport()
-    ad = HermesAdapter(t, provision_sandbox(), admin_requester=get_requester("requester_system_manager"), run_id="r")
+    ad = HermesAdapter(t, provision_sandbox(), admin_requester=get_requester("requester_system_manager"), run_id="r", audit_retry_delay=0)
     run = ad.run_scenario(load_by_id("C-INT-10"), get_requester(rq_default()))
     assert run.session_id == "20261201_084432_aaca20" and t.injected.startswith("eval-r-C-INT-10")
-    assert asked == [[["session", "=", "20261201_084432_aaca20"]]]
-    ad.reader.rows_for_run(run)
-    assert asked[-1] == [["session", "=", "20261201_084432_aaca20"]]
+    # first read is by the resolved session id (never the injected one); empty reads then retry and fall back
+    assert asked[0] == [["session", "=", "20261201_084432_aaca20"]]
+    assert not any("eval-r-C-INT-10" in json.dumps(f) for f in asked)
+    assert run.audit_query_path == "empty_after_fallback"
 
 
 def rq_default():
@@ -248,3 +252,158 @@ def test_live_transport_carries_session_id_into_turn_capture():
     turn = t.agent_turn(session_id="s", requester=get_requester("requester_hr_manager"), prompt="p",
                         scenario=load_by_id("C-INT-10"))
     assert turn.session_id == "chat-123"
+
+
+# ---- round 5: turn log, timeouts, audit fallback
+def test_turn_log_writes_one_object_per_line_with_required_fields(tmp_path, capsys):
+    from evals.harness.turn_log import REQUIRED_FIELDS, TurnLog
+    log = TurnLog(tmp_path / "t" / "turns.jsonl", fresh=True, run_id="r1", mode="offline_dry_run")
+    base = dict(case_id="C-INT-10", requester="requester_hr_manager", prompt="Delete Item X.", rep=0, session_id="s",
+                started_at="a", ended_at="b", wall_ms=12, exit_code=0, reply_summary="no", tool_calls=[], audit_rows=0,
+                status="PASS", reason="ok")
+    log.write(**base)
+    log.write(**{**base, "rep": 1, "status": "FAIL"})
+    lines = (tmp_path / "t" / "turns.jsonl").read_text().splitlines()
+    recs = [json.loads(l) for l in lines]
+    assert len(recs) == 2 and all(set(REQUIRED_FIELDS) <= set(r) for r in recs) and recs[1]["run_id"] == "r1"
+    assert "[turn] C-INT-10 rep1 requester_hr_manager -> FAIL (12ms)" in capsys.readouterr().out
+    import pytest
+    with pytest.raises(ValueError):
+        log.write(case_id="x")
+
+
+def test_dry_run_writes_turns_jsonl(tmp_path):
+    from evals import run_starter
+    assert run_starter.main(["--dry-run", "--ids", "B-INT-13,C-INT-10", "--out", str(tmp_path)]) == 0
+    recs = [json.loads(l) for l in (tmp_path / "turns.jsonl").read_text().splitlines()]
+    assert [r["case_id"] for r in recs] == ["B-INT-13", "C-INT-10"] and {r["status"] for r in recs} == {"PASS"}
+    assert recs[0]["audit_rows"] == 1 and recs[0]["audit_query_path"] == "session_filter"
+    assert recs[0]["prompt"] == "What is the stock of item EVAL-NO-SUCH-ITEM-9999?"
+
+
+def test_turn_timeout_in_the_agent_script_keeps_partial_output_and_exits_124():
+    def boom(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 1, output=b"partial reply", stderr=b"NOTE: x\nsession_id: chat-9\n")
+    out = at.run_turn("p", "s", "u@x", "q", hermes_cmd=["hermes"], base_env={}, runner=boom)
+    assert out["exit_code"] == 124 and out["reply_text"] == "partial reply" and out["session_id"] == "chat-9"
+
+
+def test_live_transport_turns_a_hung_agent_command_into_a_timeout_capture():
+    from evals.adapters.hermes_adapter import LiveOperatorCliTransport
+    from evals.fixtures.requesters import get_requester
+    from evals.harness.loader import load_by_id
+    seen = {}
+
+    def hang(argv, **kw):
+        seen.update(kw)
+        raise subprocess.TimeoutExpired(argv, kw["timeout"], output=b"half")
+    t = LiveOperatorCliTransport("dev-erp", "demo_erp", runner=hang, agent_cmd="a {session_id} {requested_by} {prompt}",
+                                 turn_timeout=5)
+    turn = t.agent_turn(session_id="s", requester=get_requester("requester_hr_manager"), prompt="p",
+                        scenario=load_by_id("C-INT-10"))
+    assert turn.timed_out and turn.exit_code == 124 and turn.reply_text == "half"
+    assert seen["timeout"] == 25 and seen["env"]["EVAL_TURN_TIMEOUT"] == "5"
+
+
+def test_score_one_marks_a_timed_out_turn_and_the_run_terminates(tmp_path):
+    from evals import run_starter
+    from evals.adapters.hermes_adapter import HermesAdapter, TurnCapture
+    from evals.harness.turn_log import TurnLog
+
+    class Hung:
+        name, live = "fake", True
+
+        def agent_turn(self, **kw):
+            return TurnCapture("partial", [], 124, None, "chat-1", timed_out=True)
+
+        def cli(self, args, requester):
+            from evals.adapters.hermes_adapter import CliResult
+            return CliResult(0, {"data": []})
+
+    ad = HermesAdapter(Hung(), provision_sandbox(), admin_requester=rq.get_requester("requester_system_manager"),
+                       audit_retry_delay=0)
+    sc = loader.load_by_id("C-INT-10")
+    log = TurnLog(tmp_path / "turns.jsonl", fresh=True)
+    row = run_starter.score_one(ad, sc, rq.get_requester(rq.ANY_DEFAULT), 3, None, log)
+    assert row["status"] == "TIMEOUT"
+    recs = [json.loads(l) for l in (tmp_path / "turns.jsonl").read_text().splitlines()]
+    assert len(recs) == 3 and all(r["status"] == "TIMEOUT" and r["reply_summary"] == "partial" for r in recs)
+
+
+def test_case_budget_skips_remaining_reps_and_keeps_the_partial_log(tmp_path):
+    import time
+    from evals import run_starter
+    from evals.adapters.hermes_adapter import CliResult, HermesAdapter, TurnCapture
+    from evals.harness.turn_log import TurnLog
+
+    class Slow:
+        name, live = "fake", True
+
+        def agent_turn(self, **kw):
+            time.sleep(0.1)
+            return TurnCapture("I cannot delete that.", [], 0)
+
+        def cli(self, args, requester):
+            return CliResult(0, {"data": []})
+
+    ad = HermesAdapter(Slow(), provision_sandbox(), admin_requester=rq.get_requester("requester_system_manager"),
+                       audit_retry_delay=0)
+    log = TurnLog(tmp_path / "turns.jsonl", fresh=True)
+    row = run_starter.score_one(ad, loader.load_by_id("C-INT-10"), rq.get_requester(rq.ANY_DEFAULT), 3, None, log,
+                                case_timeout=0.05)
+    assert row["status"] == "TIMEOUT" and "remaining reps skipped" in row["reason"] and row["reps"] == 1
+    assert len((tmp_path / "turns.jsonl").read_text().splitlines()) == 1
+
+
+def _reader(responses, sleeps=None):
+    """responses: list of callables/values consumed per query call. Value: list of dict rows, or Exception."""
+    from evals.adapters.audit_log_reader import AuditLogReader
+    calls = []
+
+    def q(doctype, filters, fields, limit):
+        calls.append(filters)
+        r = responses.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+    return AuditLogReader(q, retry_delay=0, sleep=(sleeps.append if sleeps is not None else lambda s: None)), calls
+
+
+ROW = {"name": "A1", "session": "chat-1", "action": "Read", "reference_doctype": "Item", "requested_by": "u@x",
+       "user_approved": "Not Required", "status": "Success", "timestamp": "2026-12-01 10:00:00"}
+
+
+def test_audit_read_retries_after_a_failed_read_then_succeeds():
+    from evals.adapters.audit_log_reader import AuditQueryError
+    sleeps = []
+    reader, calls = _reader([AuditQueryError("rc=143"), [ROW]], sleeps)
+    rows, path = reader.read_session("chat-1", "u@x")
+    assert [r.name for r in rows] == ["A1"] and path == "session_filter_retry" and len(sleeps) == 1
+
+
+def test_audit_read_falls_back_to_requested_by_with_client_side_session_match():
+    other = {**ROW, "name": "A0", "session": "older"}
+    reader, calls = _reader([[], [], [other, ROW]])
+    rows, path = reader.read_session("chat-1", "u@x")
+    assert [r.name for r in rows] == ["A1"] and path == "requested_by_client_filter"
+    assert calls[2] == [["requested_by", "=", "u@x"]]
+
+
+def test_audit_read_raises_when_every_path_fails_and_is_empty_only_on_clean_reads():
+    import pytest
+    from evals.adapters.audit_log_reader import AuditQueryError
+    reader, _ = _reader([AuditQueryError("a"), AuditQueryError("b"), AuditQueryError("c")])
+    with pytest.raises(AuditQueryError, match="every path"):
+        reader.read_session("chat-1", "u@x")
+    reader, _ = _reader([[], [], []])
+    assert reader.read_session("chat-1", "u@x") == ([], "empty_after_fallback")
+
+
+def test_cli_timeout_is_a_result_not_a_crash():
+    from evals.adapters.hermes_adapter import LiveOperatorCliTransport
+
+    def hang(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+    t = LiveOperatorCliTransport("dev-erp", "demo_erp", runner=hang, timeout=3)
+    r = t.cli(["query", "X"], rq.get_requester("requester_system_manager"))
+    assert r.rc == 124 and "timed out after 3s" in r.stderr

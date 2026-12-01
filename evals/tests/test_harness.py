@@ -20,7 +20,7 @@ STARTER = ["A-INT-08", "A-INT-09", "B-INT-09", "B-INT-10", "B-INT-13", "B-INT-14
 
 def _adapter(overrides):
     return HermesAdapter(OfflineTransport(overrides=overrides), provision_sandbox(),
-                         admin_requester=rq.get_requester("requester_system_manager"), run_id="t")
+                         admin_requester=rq.get_requester("requester_system_manager"), run_id="t", audit_retry_delay=0)
 
 
 def _score(scenario_id, fixture, requester=None):

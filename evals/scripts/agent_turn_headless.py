@@ -14,6 +14,9 @@ Stdout (exactly one object):
 reply on stdout and that line on stderr (with NOTE/Warning lines). The reply is built from stdout only.
 The plugin writes that id, not HERMES_SESSION_ID, into the audit row's `session`; the harness reads audit rows by it.
 
+Timeout: EVAL_TURN_TIMEOUT seconds (default 120, or --timeout). On timeout the hermes child is killed, partial
+output is kept and exit_code is 124. Through `docker exec` only the docker client is killed.
+
 Known limit: `chat -q` prints the reply only, so `tool_calls` is [] unless the output carries trace lines
 (see parse_tool_calls). The audit log is then the only record of what was called. Credentials: the reply and the
 captured stderr are scrubbed of any value held by a KEY/SECRET/TOKEN/PASSWORD env var before printing."""
@@ -31,7 +34,7 @@ SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSWORD|PASSWD", re.I)
 TRACE_LINE = re.compile(r"^EVAL_TOOL_CALL (\{.*\})\s*$")  # optional marker; emitted by a trace hook if one is added
 SESSION_LINE = re.compile(r"^session_id: (\S+)\s*$")
 JOB_TOKEN = re.compile(r"job_token[\"'=:\s]+([A-Za-z0-9_-]{6,})")
-DEFAULT_TIMEOUT = 600
+DEFAULT_TIMEOUT = int(os.environ.get("EVAL_TURN_TIMEOUT", "120"))  # seconds per turn
 
 
 def scrub(text: str, env: dict[str, str]) -> str:
@@ -109,8 +112,13 @@ def run_turn(profile: str, session_id: str, requested_by: str, prompt: str, *, h
     argv = build_argv(hermes, profile, prompt, extra_args or shlex.split(base.get("EVAL_CHAT_ARGS", "")), pass_env)
     try:
         p = runner(argv, capture_output=True, text=True, encoding="utf-8", timeout=timeout, env=env)
-    except subprocess.TimeoutExpired:
-        return {"reply_text": "", "tool_calls": [], "exit_code": 124, "job_token": None, "session_id": None}
+    except subprocess.TimeoutExpired as e:
+        # subprocess.run has already killed the child. Keep what it printed before that: exit 124 marks a timeout.
+        def text(v):
+            return v.decode("utf-8", "replace") if isinstance(v, bytes) else (v or "")
+        body, resolved = split_session_id(scrub(text(e.stdout), env))
+        resolved = find_session_id(scrub(text(e.stderr), env)) or resolved
+        return {"reply_text": body.strip(), "tool_calls": [], "exit_code": 124, "job_token": None, "session_id": resolved}
     except OSError as e:
         return {"reply_text": scrub(f"could not start hermes: {e}", env), "tool_calls": [], "exit_code": 127, "job_token": None, "session_id": None}
     body, resolved = split_session_id(scrub(p.stdout or "", env))

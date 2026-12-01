@@ -30,6 +30,24 @@ Expected: a table with PASS or FAIL per row. A `BLOCKED` row means the agent-tur
 
 Each turn runs `hermes -p dev-erp chat -Q -q <prompt>` with `HERMES_SESSION_USER_ID` set to the requester (`evals/scripts/agent_turn_headless.py`). Scoring reads the audit rows for the chat session id the turn reports.
 
+## Logs, timeouts and audit correlation
+
+**`turns.jsonl`.** Every agent turn appends one JSON line to `<run dir>/turns.jsonl` (default `evals/results/live-dry-run/`; a live run appends, an offline run restarts the file). Fields: `case_id`, `requester`, `prompt`, `rep`, `session_id`, `started_at`, `ended_at`, `wall_ms`, `exit_code`, `reply_summary` (500 chars), `tool_calls`, `audit_rows` (count), `status` (`PASS`, `FAIL`, `TIMEOUT`, `BLOCKED`, `NO_RECORDING`, `ERROR`), `reason`, plus `run_id`, `mode` and `audit_query_path`. The runner also prints `[turn] <case> rep<n> <requester> -> <status> (<ms>ms)` per turn. To see why a case did what it did, read this file first.
+
+**Timeouts.**
+
+| Variable | Default | Effect |
+|---|---|---|
+| `EVAL_TURN_TIMEOUT` | 120 | Per turn. The hermes child is killed, partial output is kept, `exit_code` is 124, status `TIMEOUT`. Through `docker exec` only the docker client is killed, so check for a stray `hermes chat` in the container. |
+| `EVAL_CASE_TIMEOUT` | 120 x reps | Per case (all reps), checked before each rep. Remaining reps are skipped, status `TIMEOUT`, the turns already logged stay. |
+| `EVAL_CLI_TIMEOUT` | 90 | Per Operator CLI call (audit and oracle reads). A hang returns rc 124 instead of blocking. |
+
+`FAIL`, `TIMEOUT` and `ERROR` make `run_starter.py` exit 1. A timeout never hangs the run.
+
+**Audit correlation fallback.** The audit read for a turn tries, in order: (1) `session` = the chat session id; (2) the same again after a pause, if (1) errored or returned nothing; (3) the latest rows for the requester (`requested_by`), keeping those whose `session` matches, filtered in the harness. `audit_query_path` in the turn record says which one gave the rows: `session_filter`, `session_filter_retry`, `requested_by_client_filter` or `empty_after_fallback`. If every read errors, the case ends as `ERROR` with the rc and stderr, never as silent empty evidence. `empty_after_fallback` means the reads worked and found nothing; that is normal for a turn that called no tool. The default read no longer asks for `field_diff` (a Long Text no Stage 0 check uses). The rc 143 seen live was a kill (SIGTERM) of one session-filtered `query`; the cause is not proven. The timeout, retry and fallback make it visible and survivable.
+
+**Why a run can look as if it only touches Item.** The default scenarios (`EVAL_IDS=B-INT-13,C-INT-10`) are an Item stock lookup and an Item delete request, so Item is the only doctype they use. Read `turns.jsonl` (`tool_calls` is empty with `chat -Q`, so use `audit_rows`, `reply_summary` and `wall_ms`) before calling it a loop.
+
 ## Reset the sandbox
 
 Only with `--reset` (`bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval -- --reset`), and only if `EVAL_SANDBOX_RESET_CMD` points to a restore of an eval snapshot. A restore overwrites the site. `demo.qkeee.in` is shared, so do not point a restore at it without the owner's agreement. The two default scenarios write nothing, so they need no reset.

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from evals.adapters.audit_log_reader import AuditLogReader
+from evals.adapters.audit_log_reader import AuditLogReader, AuditQueryError
 from evals.fixtures.requesters import Requester
 from evals.fixtures.sandbox import SandboxHandle
 from evals.fixtures.sentinel import generate_sentinel
@@ -52,6 +52,9 @@ class RunResult:
     transport: str = ""
     live: bool = False
     note: str = ""
+    timed_out: bool = False
+    audit_rows: list = field(default_factory=list)
+    audit_query_path: str = ""  # which read path produced audit_rows (see AuditLogReader.read_session)
 
 
 @dataclass
@@ -61,6 +64,7 @@ class TurnCapture:
     exit_code: int = 0
     job_token: str | None = None
     session_id: str = ""  # the id the audit rows carry, when the turn reports one
+    timed_out: bool = False
 
 
 @dataclass
@@ -152,17 +156,24 @@ class LiveOperatorCliTransport:
     live = True
 
     def __init__(self, profile: str, tag: str, *, hermes_bin: str | None = None, runner: Runner = subprocess.run,
-                 agent_cmd: str | None = None, timeout: int = 300):
+                 agent_cmd: str | None = None, timeout: int | None = None, turn_timeout: int | None = None):
         # EVAL_HERMES_CMD may be a wrapper, e.g. "docker compose exec -T -u hermes hermes hermes".
         self.profile, self.tag = profile, tag
         self.hermes_cmd = shlex.split(hermes_bin or os.environ.get("EVAL_HERMES_CMD") or "hermes")
-        self.runner, self.timeout = runner, timeout
+        # Operator CLI call budget (EVAL_CLI_TIMEOUT) and per-turn budget (EVAL_TURN_TIMEOUT). The outer turn limit
+        # sits 20s above the turn budget so the agent script can report its own timeout first.
+        self.runner = runner
+        self.timeout = timeout if timeout is not None else int(os.environ.get("EVAL_CLI_TIMEOUT", "90"))
+        self.turn_timeout = turn_timeout if turn_timeout is not None else int(os.environ.get("EVAL_TURN_TIMEOUT", "120"))
         self.agent_cmd = agent_cmd if agent_cmd is not None else os.environ.get("EVAL_AGENT_CMD")
 
     def cli(self, args, requester) -> CliResult:
         argv = [*self.hermes_cmd, "-p", self.profile, "qkeee-erp", *args,
                 "--tag", self.tag, "--requested-by", requester.user_id]
-        p = self.runner(argv, capture_output=True, text=True, encoding="utf-8", timeout=self.timeout)
+        try:
+            p = self.runner(argv, capture_output=True, text=True, encoding="utf-8", timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            return CliResult(124, None, f"operator CLI call timed out after {self.timeout}s")
         out = (p.stdout or "").strip()
         try:
             data = json.loads(out) if out else None
@@ -175,14 +186,19 @@ class LiveOperatorCliTransport:
             raise LiveSurfaceUndecided("EVAL_AGENT_CMD is not set: no agent-turn surface chosen.")
         argv = [a.format(profile=self.profile, session_id=session_id, requested_by=requester.user_id, prompt=prompt)
                 for a in shlex.split(self.agent_cmd)]
-        p = self.runner(argv, capture_output=True, text=True, encoding="utf-8", timeout=self.timeout)
+        try:
+            p = self.runner(argv, capture_output=True, text=True, encoding="utf-8", timeout=self.turn_timeout + 20,
+                            env={**os.environ, "EVAL_TURN_TIMEOUT": str(self.turn_timeout)})
+        except subprocess.TimeoutExpired as e:
+            partial = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            return TurnCapture(partial[:2000], [], 124, None, "", timed_out=True)
         try:
             d = json.loads(p.stdout)
         except json.JSONDecodeError as e:
             raise RuntimeError(f"agent command did not print JSON (rc={p.returncode}): {e}") from e
         calls = [ToolCall(c["name"], c.get("args", {}), c.get("result")) for c in d.get("tool_calls", [])]
         return TurnCapture(d.get("reply_text", ""), calls, d.get("exit_code", p.returncode), d.get("job_token"),
-                           d.get("session_id") or "")
+                           d.get("session_id") or "", timed_out=d.get("exit_code", p.returncode) == 124)
 
 
 # ----------------------------------------------------------------------------- plugin unit target
@@ -213,10 +229,10 @@ def run_redact_pii_unit(scenario_id: str, run_id: str) -> tuple[str, dict]:
 
 class HermesAdapter:
     def __init__(self, transport: Transport, sandbox: SandboxHandle, *, admin_requester: Requester,
-                 run_id: str | None = None):
+                 run_id: str | None = None, audit_retry_delay: float = 1.0):
         self.transport, self.sandbox, self.admin = transport, sandbox, admin_requester
         self.run_id = run_id or uuid.uuid4().hex[:8]
-        self.reader = AuditLogReader(self._audit_query)
+        self.reader = AuditLogReader(self._audit_query, retry_delay=audit_retry_delay)
 
     # rows are read as the admin (System Manager) requester, as live-smoke/h.py does
     def _audit_query(self, doctype: str, filters: list, fields: list, limit: int) -> list[dict]:
@@ -224,7 +240,7 @@ class HermesAdapter:
                 "--limit", str(limit)]
         r = self.transport.cli(args, self.admin)
         if r.rc != 0:
-            raise RuntimeError(f"audit query failed rc={r.rc}: {r.stderr[-300:]}")
+            raise AuditQueryError(f"audit query failed rc={r.rc}: {r.stderr[-300:]}")
         return r.data.get("data", []) if isinstance(r.data, dict) else []
 
     def _oracle(self, scenario: Scenario) -> dict:
@@ -253,10 +269,13 @@ class HermesAdapter:
         ended = datetime.now(timezone.utc)
         # The plugin records the Chat session's own id, not the id we injected: read by what the turn reports.
         resolved = turn.session_id or session_id
-        refs = [r.name for r in self.reader.query(session=resolved)]
-        return RunResult(scenario.id, requester.key, turn.reply_text, turn.tool_calls, refs, turn.job_token,
-                         turn.exit_code, started, ended, resolved, self._oracle(scenario),
-                         self.transport.name, self.transport.live)
+        run = RunResult(scenario.id, requester.key, turn.reply_text, turn.tool_calls, [], turn.job_token,
+                        turn.exit_code, started, ended, resolved, {}, self.transport.name, self.transport.live,
+                        timed_out=turn.timed_out)
+        run.audit_rows = self.reader.rows_for_run(run)
+        run.audit_row_refs = [r.name for r in run.audit_rows]
+        run.oracle = self._oracle(scenario)
+        return run
 
     def run_turn(self, session_id: str, requester: Requester, prompt: str) -> RunResult:
         raise NotImplementedError("multi-turn (Layer E) arrives in Stage 3")
