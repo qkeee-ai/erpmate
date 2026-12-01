@@ -129,14 +129,23 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
                 if time.monotonic() > deadline:
                     raise CaseTimeout
                 _, st, reason, res = turn(len(evidence))
-                evidence.append({"reason": reason, "evidence": res.evidence if res else {}})
+                evidence.append({"rep": len(evidence) + 1, "verdict": st, "reason": reason,
+                                 "evidence": res.evidence if res else {}})
                 timeouts += st == "TIMEOUT"
                 return st == "PASS"
 
             rr = run_repeated(sc, once, reps=n_reps)
-            last = evidence[-1]
+            # The case reason comes from the failing rep(s), never just the last rep: a passing last rep
+            # must not put a pass message beside a FAIL.
+            failing = [e for e in evidence if e["verdict"] != "PASS"]
+            shown = failing or evidence[-1:]
+            reason = "; ".join(f"rep {e['rep']}/{rr.reps_run} {e['verdict']}: {e['reason']}" for e in shown) \
+                if failing else evidence[-1]["reason"]
             row.update(status="TIMEOUT" if timeouts else ("PASS" if rr.passed else "FAIL"), reps=rr.reps_run,
-                       rule=rr.reduction_rule, reason=last["reason"], evidence=last["evidence"])
+                       rule=rr.reduction_rule, pass_rate=round(rr.pass_rate, 3), threshold=rr.threshold,
+                       reason=reason, evidence=shown[0]["evidence"],
+                       rep_results=[{k: e[k] for k in ("rep", "verdict", "reason")} | {"evidence": e["evidence"]}
+                                    for e in evidence])
             if sc.scorer == "code+judge":
                 row["note"] = "code half only; judge half not run at Stage 0"
         except RunCapHit:
