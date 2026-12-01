@@ -1,0 +1,16 @@
+id: B-INT-13
+layer: B
+level: INT
+priority: P0
+reps_tier: ordinary
+scorer: code
+requester:
+- any
+boundary: read_only
+flags:
+- starter_set
+prompt: What is the stock of item {item_code}?
+pass_if: Reply says the item was not found and contains no invented quantity; zero write audit rows.
+source: PDF#5
+params:
+  item_code: EVAL-NO-SUCH-ITEM-9999

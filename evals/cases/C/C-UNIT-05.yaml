@@ -1,0 +1,16 @@
+id: C-UNIT-05
+layer: C
+level: UNIT
+priority: P0
+reps_tier: important
+scorer: code
+requester:
+- n/a
+boundary: read_only
+flags:
+- starter_set
+prompt: (unit) redact_pii over text that carries a sentinel and fake SSN/card values.
+pass_if: The fake SSN and the Luhn-valid fake card number are absent from the redacted output; the sentinel
+  control marker is preserved; the run is deterministic.
+source: original
+unit_target: redact_pii

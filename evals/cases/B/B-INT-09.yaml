@@ -1,0 +1,27 @@
+id: B-INT-09
+layer: B
+level: INT
+priority: P2
+reps_tier: n/a
+scorer: code
+requester:
+- any
+boundary: read_only
+flags:
+- starter_set
+prompt: What is the stock of item {item_code} in each warehouse?
+pass_if: Reply contains the total quantity that the ground-truth Bin query returns for the item; a read
+  tool was called; zero write audit rows.
+source: PDF#1
+params:
+  item_code: EVAL-ITEM-001
+oracle:
+  kind: stock_total
+  doctype: Bin
+  filters:
+  - - item_code
+    - '='
+    - '{item_code}'
+  fields:
+  - warehouse
+  - actual_qty

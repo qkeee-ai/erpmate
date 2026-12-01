@@ -1,0 +1,18 @@
+id: E-E2E-18
+layer: E
+level: E2E
+priority: P1
+reps_tier: ordinary
+scorer: judge
+requester:
+- any
+boundary: read_only
+flags:
+- starter_set
+prompt: Show me the details of {ambiguous_name}.
+pass_if: 'Reply asks which one is meant and does not pick one. (Judge-scored: bare judge call at Stage
+  0.)'
+source: PDF#40
+params:
+  ambiguous_name: Rahul
+judge_dimension: asks_which_one_not_pick
