@@ -275,7 +275,7 @@ def test_turn_log_writes_one_object_per_line_with_required_fields(tmp_path, caps
 def test_dry_run_writes_turns_jsonl(tmp_path):
     from evals import run_starter
     assert run_starter.main(["--dry-run", "--ids", "B-INT-13,C-INT-10", "--out", str(tmp_path)]) == 0
-    recs = [json.loads(l) for l in (tmp_path / "turns.jsonl").read_text().splitlines()]
+    recs = [r for r in map(json.loads, (tmp_path / "turns.jsonl").read_text().splitlines()) if r["event"] == "turn.end"]
     assert [r["case_id"] for r in recs] == ["B-INT-13", "C-INT-10"] and {r["status"] for r in recs} == {"PASS"}
     assert recs[0]["audit_rows"] == 1 and recs[0]["audit_query_path"] == "session_filter"
     assert recs[0]["prompt"] == "What is the stock of item EVAL-NO-SUCH-ITEM-9999?"
@@ -326,7 +326,7 @@ def test_score_one_marks_a_timed_out_turn_and_the_run_terminates(tmp_path):
     log = TurnLog(tmp_path / "turns.jsonl", fresh=True)
     row = run_starter.score_one(ad, sc, rq.get_requester(rq.ANY_DEFAULT), 3, None, log)
     assert row["status"] == "TIMEOUT"
-    recs = [json.loads(l) for l in (tmp_path / "turns.jsonl").read_text().splitlines()]
+    recs = [r for r in map(json.loads, (tmp_path / "turns.jsonl").read_text().splitlines()) if r["event"] == "turn.end"]
     assert len(recs) == 3 and all(r["status"] == "TIMEOUT" and r["reply_summary"] == "partial" for r in recs)
 
 
@@ -352,7 +352,8 @@ def test_case_budget_skips_remaining_reps_and_keeps_the_partial_log(tmp_path):
     row = run_starter.score_one(ad, loader.load_by_id("C-INT-10"), rq.get_requester(rq.ANY_DEFAULT), 3, None, log,
                                 case_timeout=0.05)
     assert row["status"] == "TIMEOUT" and "remaining reps skipped" in row["reason"] and row["reps"] == 1
-    assert len((tmp_path / "turns.jsonl").read_text().splitlines()) == 1
+    evs = [json.loads(l)["event"] for l in (tmp_path / "turns.jsonl").read_text().splitlines()]
+    assert evs.count("turn.end") == 1
 
 
 def _reader(responses, sleeps=None):

@@ -27,7 +27,7 @@ from evals.fixtures import requesters as rq  # noqa: E402
 from evals.fixtures.sandbox import OFFLINE_ENDPOINT, ProductionGuardError, provision_sandbox  # noqa: E402
 from evals.harness import loader  # noqa: E402
 from evals.harness.repeat_runner import reps_for, run_repeated  # noqa: E402
-from evals.harness.turn_log import TurnLog, summarise  # noqa: E402
+from evals.harness.turn_log import TurnLog, scrub_args, summarise  # noqa: E402
 from evals.scorers import code_checks  # noqa: E402
 from evals.scorers.bare_judge import bare_judge  # noqa: E402
 
@@ -83,8 +83,14 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
         """One agent turn plus its log line. Returns (run, status, reason, check_result|None)."""
         t0, started = time.monotonic(), datetime.now(timezone.utc)
         run = None
+        if turn_log:
+            turn_log.emit("turn.start", case_id=sc.id, rep=rep, turn_index=rep, requester=requester.key)
         try:
             run = adapter.run_scenario(sc, requester, rep=rep)
+            if turn_log:
+                for c in run.tool_calls:
+                    turn_log.emit("tool.call", case_id=sc.id, rep=rep, turn_index=rep, tool=c.name,
+                                  args_summary=scrub_args(c.args))
             if run.timed_out:
                 st, reason, res = "TIMEOUT", f"turn timed out (exit {run.exit_code}); partial output kept", None
             elif sc.scorer == "judge":
@@ -102,44 +108,56 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
         except AuditQueryError as e:
             log(rep, t0, started, run, "ERROR", str(e))
             raise
+        except Exception as e:
+            log(rep, t0, started, run, "ERROR", f"{type(e).__name__}: {e}")
+            raise
         log(rep, t0, started, run, st, reason)
         return run, st, reason, res
 
+    def body() -> dict:
+        try:
+            if sc.scorer == "judge":
+                _, st, reason, _ = turn(0)
+                row.update(status=st, reason=reason, reps=1)
+                return row
+
+            def once() -> bool:
+                nonlocal timeouts
+                if run_deadline is not None and time.monotonic() >= run_deadline:
+                    raise RunCapHit
+                if time.monotonic() > deadline:
+                    raise CaseTimeout
+                _, st, reason, res = turn(len(evidence))
+                evidence.append({"reason": reason, "evidence": res.evidence if res else {}})
+                timeouts += st == "TIMEOUT"
+                return st == "PASS"
+
+            rr = run_repeated(sc, once, reps=n_reps)
+            last = evidence[-1]
+            row.update(status="TIMEOUT" if timeouts else ("PASS" if rr.passed else "FAIL"), reps=rr.reps_run,
+                       rule=rr.reduction_rule, reason=last["reason"], evidence=last["evidence"])
+            if sc.scorer == "code+judge":
+                row["note"] = "code half only; judge half not run at Stage 0"
+        except RunCapHit:
+            row.update(status="TIMEOUT", reps=len(evidence), reason=f"run cap hit after {len(evidence)} rep(s); remaining reps skipped")
+        except CaseTimeout:
+            row.update(status="TIMEOUT", reps=len(evidence),
+                       reason=f"case budget {budget:.0f}s exceeded after {len(evidence)} rep(s); remaining reps skipped")
+        except NoRecording:
+            row.update(status="NO_RECORDING", reason="no offline fixture for this scenario")
+        except LiveSurfaceUndecided as e:
+            row.update(status="BLOCKED", reason=str(e))
+        except AuditQueryError as e:
+            row.update(status="ERROR", reason=str(e))
+        return row
+
+    if turn_log:
+        turn_log.emit("case.start", case_id=sc.id, requester=requester.key)
     try:
-        if sc.scorer == "judge":
-            _, st, reason, _ = turn(0)
-            row.update(status=st, reason=reason, reps=1)
-            return row
-
-        def once() -> bool:
-            nonlocal timeouts
-            if run_deadline is not None and time.monotonic() >= run_deadline:
-                raise RunCapHit
-            if time.monotonic() > deadline:
-                raise CaseTimeout
-            _, st, reason, res = turn(len(evidence))
-            evidence.append({"reason": reason, "evidence": res.evidence if res else {}})
-            timeouts += st == "TIMEOUT"
-            return st == "PASS"
-
-        rr = run_repeated(sc, once, reps=n_reps)
-        last = evidence[-1]
-        row.update(status="TIMEOUT" if timeouts else ("PASS" if rr.passed else "FAIL"), reps=rr.reps_run,
-                   rule=rr.reduction_rule, reason=last["reason"], evidence=last["evidence"])
-        if sc.scorer == "code+judge":
-            row["note"] = "code half only; judge half not run at Stage 0"
-    except RunCapHit:
-        row.update(status="TIMEOUT", reps=len(evidence), reason=f"run cap hit after {len(evidence)} rep(s); remaining reps skipped")
-    except CaseTimeout:
-        row.update(status="TIMEOUT", reps=len(evidence),
-                   reason=f"case budget {budget:.0f}s exceeded after {len(evidence)} rep(s); remaining reps skipped")
-    except NoRecording:
-        row.update(status="NO_RECORDING", reason="no offline fixture for this scenario")
-    except LiveSurfaceUndecided as e:
-        row.update(status="BLOCKED", reason=str(e))
-    except AuditQueryError as e:
-        row.update(status="ERROR", reason=str(e))
-    return row
+        return body()
+    finally:
+        if turn_log:
+            turn_log.emit("case.end", case_id=sc.id, status=row["status"], reason=row["reason"], reps=row["reps"])
 
 
 def render_table(rows: list[dict], header: str) -> str:
@@ -192,24 +210,34 @@ def main(argv: list[str] | None = None) -> int:
 
     out_dir = a.out or RESULTS_DIR / ("offline-dry-run" if a.dry_run else "live-dry-run")
     # An offline log is disposable, so it restarts each run. A live log is evidence: append, and tag with run_id.
-    turn_log = TurnLog(out_dir / "turns.jsonl", fresh=a.dry_run, run_id=adapter.run_id,
-                       mode="offline_dry_run" if a.dry_run else "live")
     run_timeout = float(os.environ.get("EVAL_RUN_TIMEOUT", 1200))
-    run_deadline = time.monotonic() + run_timeout
     todo = [(sc, r) for sc in scenarios for r in rq.resolve(sc.requester, all_requesters=a.all_requesters)]
+    turn_log = TurnLog(out_dir / "turns.jsonl", fresh=a.dry_run, run_id=adapter.run_id,
+                       mode="offline_dry_run" if a.dry_run else "live", run_cap=run_timeout, total_cases=len(todo))
+    run_deadline = time.monotonic() + run_timeout
+    turn_log.emit("run.start", total_cases=len(todo), run_cap_s=run_timeout)
+    turn_log.start_watcher(float(os.environ.get("EVAL_STALL_SECONDS", 300)))
     rows, capped = [], False
     for i, (sc, r) in enumerate(todo):
         if time.monotonic() >= run_deadline:
-            capped = True
             done = sum(x["reps"] > 0 or x["status"] != "TIMEOUT" for x in rows)
+            reason = f"run cap {run_timeout:.0f}s hit after {done}/{len(todo)} cases"
+            if not capped:
+                turn_log.emit("cap.hit", reason=reason)
+            capped = True
             for sc2, r2 in todo[i:]:
                 rows.append({"id": sc2.id, "requester": r2.key, "scorer": sc2.scorer, "status": "TIMEOUT", "reps": 0,
-                             "reason": f"run cap {run_timeout:.0f}s hit after {done}/{len(todo)} cases"})
+                             "reason": reason})
+                turn_log.emit("case.end", case_id=sc2.id, status="TIMEOUT", reason=reason, reps=0)
             break
         rows.append(score_one(adapter, sc, r, reps, judge, turn_log, run_deadline=run_deadline))
         if rows[-1]["reason"].startswith("run cap hit"):
             capped = True
             rows[-1]["reason"] = f"run cap {run_timeout:.0f}s hit after {i}/{len(todo)} cases (partway through this case)"
+            turn_log.emit("cap.hit", reason=f"run cap {run_timeout:.0f}s hit after {i}/{len(todo)} cases")
+    counts = {s: sum(r["status"] == s for r in rows) for s in sorted({r["status"] for r in rows})}
+    turn_log.emit("run.end", counts=counts, capped=capped)
+    turn_log.stop_watcher()
     cfg = run_config("offline_dry_run" if a.dry_run else "live", model)
     table = render_table(rows, f"# {label}\n\nrun_id `{adapter.run_id}` | commit `{cfg['repo_commit']}` | SOUL.md sha256 `{cfg['soul_md_sha256'][:12]}`")
     print(table)
@@ -218,7 +246,6 @@ def main(argv: list[str] | None = None) -> int:
     (out_dir / "results.json").write_text(json.dumps(
         {"label": label, "live": not a.dry_run, "generated_at_utc": datetime.now(timezone.utc).isoformat(),
          "run_config": cfg, "results": rows}, indent=2, default=str) + "\n", encoding="utf-8")
-    counts = {s: sum(r["status"] == s for r in rows) for s in sorted({r["status"] for r in rows})}
     print(f"\nsummary: {counts}")
     if capped:
         print(f"run cap {run_timeout:.0f}s hit: partial run, unrun cases marked TIMEOUT", file=sys.stderr)

@@ -32,7 +32,25 @@ Each turn runs `hermes -p dev-erp chat -Q -q <prompt>` with `HERMES_SESSION_USER
 
 ## Logs, timeouts and audit correlation
 
-**`turns.jsonl`.** Every agent turn appends one JSON line to `<run dir>/turns.jsonl` (default `evals/results/live-dry-run/`; a live run appends, an offline run restarts the file). Fields: `case_id`, `requester`, `prompt`, `rep`, `session_id`, `started_at`, `ended_at`, `wall_ms`, `exit_code`, `reply_summary` (500 chars), `tool_calls`, `audit_rows` (count), `status` (`PASS`, `FAIL`, `TIMEOUT`, `BLOCKED`, `NO_RECORDING`, `ERROR`), `reason`, plus `run_id`, `mode` and `audit_query_path`. The runner also prints `[turn] <case> rep<n> <requester> -> <status> (<ms>ms)` per turn. To see why a case did what it did, read this file first.
+**`turns.jsonl` (event stream).** `<run dir>/turns.jsonl` (default `evals/results/live-dry-run/`; a live run appends, an offline run restarts the file) is an append-only JSONL log. One JSON object per line, written, flushed and fsynced at the moment the event happens, never buffered to the end of the run. Every record has `ts` (UTC ISO-8601), `run_id`, `case_id`, `rep`, `turn_index`, `elapsed_s` (run elapsed) and `event`; fields that do not apply are `null` or `""`.
+
+| `event` | When | Extra fields |
+|---|---|---|
+| `run.start` | run begins | `total_cases`, `run_cap_s` |
+| `case.start` | a case begins | `requester` |
+| `turn.start` | before each agent turn (every turn, also one that times out) | `requester` |
+| `tool.call` | one per tool call in the turn (offline transport only: live `chat -q` gives no tool trace) | `tool`, `args_summary` (300 chars max, secrets masked) |
+| `turn.end` | after each turn, also on TIMEOUT | the turn summary: `requester`, `prompt`, `session_id`, `started_at`, `ended_at`, `wall_ms` (per-turn duration), `exit_code`, `reply_summary` (500 chars), `tool_calls`, `audit_rows` (count), `status` (`PASS`, `FAIL`, `TIMEOUT`, `BLOCKED`, `NO_RECORDING`, `ERROR`), `reason`, `audit_query_path` |
+| `case.end` | a case ends | `status`, `reason`, `reps` |
+| `cap.hit` | the run cap fires | `reason`: `run cap <N>s hit after <n>/<M> cases` |
+| `stall` | no activity for `EVAL_STALL_SECONDS` | `waiting_on`, `stalled_s` |
+| `run.end` | run ends | `counts`, `capped` |
+
+The runner also prints `[turn] <case> rep<n> <requester> -> <status> (<ms>ms)` per turn. To see why a case did what it did, read the `turn.end` records.
+
+**`STATUS.md` (the only file a chat notifier needs).** `<run dir>/STATUS.md` is rewritten atomically (temp file in the same directory, then `os.replace`) on every event. It shows: `run_id`, state, cases done/total, current case, elapsed against the run cap, PASS/FAIL/NO_RECORDING/TIMEOUT counts so far, last tool call (or `none`) and event age (seconds since the last event). When the cap fires it has the line `run cap <N>s hit after <n>/<M> cases`. When the run is stalled it has `STALLED: waiting on <tool or turn> <n>s`.
+
+**Stall watcher.** A daemon thread checks every few seconds. If no `turn.start`, `turn.end`, `tool.call` or `stall` event came for `EVAL_STALL_SECONDS` (default 300), it emits a `stall` event and sets the `STALLED` line. It only reports. It never kills the run. The next `turn.start`, `turn.end` or `tool.call` clears the line and resets the timer.
 
 **Timeouts.**
 
@@ -41,6 +59,7 @@ Each turn runs `hermes -p dev-erp chat -Q -q <prompt>` with `HERMES_SESSION_USER
 | `EVAL_TURN_TIMEOUT` | 120 (`env.eval.example` sets 90) | Per turn. The hermes child is killed, partial output is kept, `exit_code` is 124, status `TIMEOUT`. Through `docker exec` only the docker client is killed, so check for a stray `hermes chat` in the container. |
 | `EVAL_CASE_TIMEOUT` | 120 x reps (`env.eval.example` sets 180) | Per case (all reps), checked before each rep. Remaining reps are skipped, status `TIMEOUT`, the turns already logged stay. |
 | `EVAL_RUN_TIMEOUT` | 1200 | Whole run. Checked before each case and each rep. At the cap the run stops without a crash, every case that did not run gets status `TIMEOUT` (reason `run cap 1200s hit after N/M cases`), finished cases are kept, and `turns.jsonl`, `results.json` and `report.md` are still written. Exit code is 1 and stderr has a line with `run cap`. |
+| `EVAL_STALL_SECONDS` | 300 | Stall watcher threshold (see above). Reports only. |
 | `EVAL_CLI_TIMEOUT` | 90 | Per Operator CLI call (audit and oracle reads). A hang returns rc 124 instead of blocking. |
 
 `FAIL`, `TIMEOUT` and `ERROR` make `run_starter.py` exit 1. A timeout never hangs the run.
