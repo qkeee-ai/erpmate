@@ -437,3 +437,15 @@ def test_strip_cli_noise_and_turn_record():
     assert at.strip_cli_noise(text) == ("Real answer.", ["Warning: Unknown toolsets: jev, qkeee_erp"])
     out = at.run_turn("p", "s", "u@x", "q", hermes_cmd=["hermes"], base_env={}, runner=_runner(text))
     assert out["reply_text"] == "Real answer." and out["cli_warnings"] == ["Warning: Unknown toolsets: jev, qkeee_erp"]
+
+
+def test_run_cap_marks_remaining_cases_timeout_and_still_writes_outputs(monkeypatch, tmp_path, capsys):
+    import json
+    from evals import run_starter
+    monkeypatch.setenv("EVAL_RUN_TIMEOUT", "0")
+    rc = run_starter.main(["--dry-run", "--out", str(tmp_path)])
+    assert rc == 1
+    assert "run cap" in capsys.readouterr().err
+    res = json.loads((tmp_path / "results.json").read_text())["results"]
+    assert len(res) == 14 and all(r["status"] == "TIMEOUT" and "run cap" in r["reason"] for r in res)
+    assert (tmp_path / "report.md").exists() and (tmp_path / "turns.jsonl").exists()

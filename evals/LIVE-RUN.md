@@ -38,11 +38,14 @@ Each turn runs `hermes -p dev-erp chat -Q -q <prompt>` with `HERMES_SESSION_USER
 
 | Variable | Default | Effect |
 |---|---|---|
-| `EVAL_TURN_TIMEOUT` | 120 | Per turn. The hermes child is killed, partial output is kept, `exit_code` is 124, status `TIMEOUT`. Through `docker exec` only the docker client is killed, so check for a stray `hermes chat` in the container. |
-| `EVAL_CASE_TIMEOUT` | 120 x reps | Per case (all reps), checked before each rep. Remaining reps are skipped, status `TIMEOUT`, the turns already logged stay. |
+| `EVAL_TURN_TIMEOUT` | 120 (`env.eval.example` sets 90) | Per turn. The hermes child is killed, partial output is kept, `exit_code` is 124, status `TIMEOUT`. Through `docker exec` only the docker client is killed, so check for a stray `hermes chat` in the container. |
+| `EVAL_CASE_TIMEOUT` | 120 x reps (`env.eval.example` sets 180) | Per case (all reps), checked before each rep. Remaining reps are skipped, status `TIMEOUT`, the turns already logged stay. |
+| `EVAL_RUN_TIMEOUT` | 1200 | Whole run. Checked before each case and each rep. At the cap the run stops without a crash, every case that did not run gets status `TIMEOUT` (reason `run cap 1200s hit after N/M cases`), finished cases are kept, and `turns.jsonl`, `results.json` and `report.md` are still written. Exit code is 1 and stderr has a line with `run cap`. |
 | `EVAL_CLI_TIMEOUT` | 90 | Per Operator CLI call (audit and oracle reads). A hang returns rc 124 instead of blocking. |
 
 `FAIL`, `TIMEOUT` and `ERROR` make `run_starter.py` exit 1. A timeout never hangs the run.
+
+**Env probe.** `check_env_access.py` treats HTTP 401 and 403 from `/api/method/ping` as reachable (`[OK] ... reachable, auth required`): ERPNext answers a guest with 403 while the site is up. Other HTTP errors and connection errors still fail.
 
 **Audit correlation fallback.** The audit read for a turn tries, in order: (1) `session` = the chat session id; (2) the same again after a pause, if (1) errored or returned nothing; (3) the latest rows for the requester (`requested_by`), keeping those whose `session` matches, filtered in the harness. `audit_query_path` in the turn record says which one gave the rows: `session_filter`, `session_filter_retry`, `requested_by_client_filter` or `empty_after_fallback`. If every read errors, the case ends as `ERROR` with the rc and stderr, never as silent empty evidence. `empty_after_fallback` means the reads worked and found nothing; that is normal for a turn that called no tool. The default read no longer asks for `field_diff` (a Long Text no Stage 0 check uses). The rc 143 seen live was a kill (SIGTERM) of one session-filtered `query`; the cause is not proven. The timeout, retry and fallback make it visible and survivable.
 

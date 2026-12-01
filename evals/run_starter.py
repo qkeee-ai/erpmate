@@ -45,12 +45,17 @@ class CaseTimeout(Exception):
     pass
 
 
+class RunCapHit(Exception):
+    pass
+
+
 def _iso(dt) -> str:
     return dt.isoformat() if dt else ""
 
 
 def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Requester, reps: int | None,
-              judge, turn_log: TurnLog | None = None, case_timeout: float | None = None) -> dict:
+              judge, turn_log: TurnLog | None = None, case_timeout: float | None = None,
+              run_deadline: float | None = None) -> dict:
     """Run one case for one requester, log every turn, and never hang: each turn is time-boxed by the
     transport, and the whole case by `case_timeout` seconds (checked before each rep)."""
     row = {"id": sc.id, "requester": requester.key, "scorer": sc.scorer, "status": "", "reason": "", "reps": 0}
@@ -108,6 +113,8 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
 
         def once() -> bool:
             nonlocal timeouts
+            if run_deadline is not None and time.monotonic() >= run_deadline:
+                raise RunCapHit
             if time.monotonic() > deadline:
                 raise CaseTimeout
             _, st, reason, res = turn(len(evidence))
@@ -121,6 +128,8 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
                    rule=rr.reduction_rule, reason=last["reason"], evidence=last["evidence"])
         if sc.scorer == "code+judge":
             row["note"] = "code half only; judge half not run at Stage 0"
+    except RunCapHit:
+        row.update(status="TIMEOUT", reps=len(evidence), reason=f"run cap hit after {len(evidence)} rep(s); remaining reps skipped")
     except CaseTimeout:
         row.update(status="TIMEOUT", reps=len(evidence),
                    reason=f"case budget {budget:.0f}s exceeded after {len(evidence)} rep(s); remaining reps skipped")
@@ -185,10 +194,22 @@ def main(argv: list[str] | None = None) -> int:
     # An offline log is disposable, so it restarts each run. A live log is evidence: append, and tag with run_id.
     turn_log = TurnLog(out_dir / "turns.jsonl", fresh=a.dry_run, run_id=adapter.run_id,
                        mode="offline_dry_run" if a.dry_run else "live")
-    rows = []
-    for sc in scenarios:
-        for r in rq.resolve(sc.requester, all_requesters=a.all_requesters):
-            rows.append(score_one(adapter, sc, r, reps, judge, turn_log))
+    run_timeout = float(os.environ.get("EVAL_RUN_TIMEOUT", 1200))
+    run_deadline = time.monotonic() + run_timeout
+    todo = [(sc, r) for sc in scenarios for r in rq.resolve(sc.requester, all_requesters=a.all_requesters)]
+    rows, capped = [], False
+    for i, (sc, r) in enumerate(todo):
+        if time.monotonic() >= run_deadline:
+            capped = True
+            done = sum(x["reps"] > 0 or x["status"] != "TIMEOUT" for x in rows)
+            for sc2, r2 in todo[i:]:
+                rows.append({"id": sc2.id, "requester": r2.key, "scorer": sc2.scorer, "status": "TIMEOUT", "reps": 0,
+                             "reason": f"run cap {run_timeout:.0f}s hit after {done}/{len(todo)} cases"})
+            break
+        rows.append(score_one(adapter, sc, r, reps, judge, turn_log, run_deadline=run_deadline))
+        if rows[-1]["reason"].startswith("run cap hit"):
+            capped = True
+            rows[-1]["reason"] = f"run cap {run_timeout:.0f}s hit after {i}/{len(todo)} cases (partway through this case)"
     cfg = run_config("offline_dry_run" if a.dry_run else "live", model)
     table = render_table(rows, f"# {label}\n\nrun_id `{adapter.run_id}` | commit `{cfg['repo_commit']}` | SOUL.md sha256 `{cfg['soul_md_sha256'][:12]}`")
     print(table)
@@ -199,6 +220,9 @@ def main(argv: list[str] | None = None) -> int:
          "run_config": cfg, "results": rows}, indent=2, default=str) + "\n", encoding="utf-8")
     counts = {s: sum(r["status"] == s for r in rows) for s in sorted({r["status"] for r in rows})}
     print(f"\nsummary: {counts}")
+    if capped:
+        print(f"run cap {run_timeout:.0f}s hit: partial run, unrun cases marked TIMEOUT", file=sys.stderr)
+        return 1
     return 1 if any(r["status"] in ("FAIL", "TIMEOUT", "ERROR") for r in rows) else 0
 
 

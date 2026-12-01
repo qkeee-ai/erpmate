@@ -51,6 +51,8 @@ def probe_http(url: str, timeout: float = 10.0) -> Item:
         with urllib.request.urlopen(target, timeout=timeout) as r:
             return Item(f"demo ERPNext {url}", r.status == 200, f"GET /api/method/ping -> HTTP {r.status}")
     except urllib.error.HTTPError as e:
+        if e.code in (401, 403):  # ERPNext answers a guest with 403 although the site is up
+            return Item(f"demo ERPNext {url}", True, f"reachable, auth required (HTTP {e.code})")
         return Item(f"demo ERPNext {url}", False, f"HTTP {e.code}")
     except (urllib.error.URLError, OSError) as e:
         return Item(f"demo ERPNext {url}", False, f"unreachable: {getattr(e, 'reason', e)}")
