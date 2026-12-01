@@ -221,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
                            audit_retry_delay=0 if a.dry_run else 1.0)
 
     out_dir = a.out or RESULTS_DIR / ("offline-dry-run" if a.dry_run else "live-dry-run")
-    # An offline log is disposable, so it restarts each run. A live log is evidence: append, and tag with run_id.
+    # Both modes start a fresh log, so a run dir holds exactly one run. Each record carries the run_id.
     run_timeout = float(os.environ.get("EVAL_RUN_TIMEOUT", 1200))
     todo = [(sc, r) for sc in scenarios for r in rq.resolve(sc.requester, all_requesters=a.all_requesters)]
     turn_log = TurnLog(out_dir / "turns.jsonl", fresh=True, run_id=adapter.run_id,

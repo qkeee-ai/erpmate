@@ -9,6 +9,11 @@ import json
 import shlex
 import subprocess
 import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]  # evals/scripts/x.py -> repo root
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
 
 from evals.fixtures.requesters import FIXED_REQUESTERS
 
