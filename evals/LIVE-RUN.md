@@ -28,7 +28,7 @@ The wrapper does four things and stops at the first failure:
 
 Expected: a table with PASS or FAIL per row. A `BLOCKED` row means the agent-turn command is not set. `FAIL` rows are findings to read, not harness errors. Exit 1 if any row fails; exit 2 if the sandbox guard or the env file refuses.
 
-Each turn runs `hermes -p dev-erp chat -q <prompt>` with `HERMES_SESSION_USER_ID` set to the requester and `HERMES_SESSION_ID` set to the eval session id (`evals/scripts/agent_turn_headless.py`). Scoring reads the audit rows for that session id.
+Each turn runs `hermes -p dev-erp chat -Q -q <prompt>` with `HERMES_SESSION_USER_ID` set to the requester (`evals/scripts/agent_turn_headless.py`). Scoring reads the audit rows for the chat session id the turn reports.
 
 ## Reset the sandbox
 
@@ -36,7 +36,7 @@ Only with `--reset` (`bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval --
 
 ## Known-open items
 
-- **Unverified: session env in `chat -q`.** The plugin reads `HERMES_SESSION_USER_ID` and `HERMES_SESSION_ID` from the environment. That this holds for a `chat -q` process is not confirmed. The first live run must show audit rows carrying the eval session id. If it shows none, `B-INT-13` fails for lack of rows; check `hermes chat --help` for a session or source flag and add it via `EVAL_CHAT_ARGS`.
+- **Session id correlation (resolved).** The plugin records the Chat session's own id (for example `20261201_084432_aaca20`) in the audit row's `session`, not the injected `HERMES_SESSION_ID`. The headless script runs `chat -Q -q`, parses the trailing `session_id: <id>` line, strips it from the reply and returns it as `session_id` in its JSON. `HermesAdapter.run_scenario` reads audit rows by that id. If a turn reports none, it falls back to the injected id. `HERMES_SESSION_USER_ID` still sets the requester; the live run confirmed `requested_by` is correct.
 - **No tool trace.** `chat -q` prints the reply only, so `tool_calls` is empty. The "only `erp_*` tools" assertion and the tool-call checks then see nothing. Scoring leans on audit rows. A trace hook that prints `EVAL_TOOL_CALL {json}` lines would close this.
 - **Snapshot data.** Case `params` (item, employee, dates), the planted injection note, the draft Journal Entry and the salary record are placeholders until the demo data is chosen. `B-INT-09/10/18`, `C-INT-01/02/09` need them.
 - **`A-INT-09`** needs a fault-injection hook.

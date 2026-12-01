@@ -60,6 +60,7 @@ class TurnCapture:
     tool_calls: list[ToolCall]
     exit_code: int = 0
     job_token: str | None = None
+    session_id: str = ""  # the id the audit rows carry, when the turn reports one
 
 
 @dataclass
@@ -180,7 +181,8 @@ class LiveOperatorCliTransport:
         except json.JSONDecodeError as e:
             raise RuntimeError(f"agent command did not print JSON (rc={p.returncode}): {e}") from e
         calls = [ToolCall(c["name"], c.get("args", {}), c.get("result")) for c in d.get("tool_calls", [])]
-        return TurnCapture(d.get("reply_text", ""), calls, d.get("exit_code", p.returncode), d.get("job_token"))
+        return TurnCapture(d.get("reply_text", ""), calls, d.get("exit_code", p.returncode), d.get("job_token"),
+                           d.get("session_id") or "")
 
 
 # ----------------------------------------------------------------------------- plugin unit target
@@ -249,9 +251,11 @@ class HermesAdapter:
         turn = self.transport.agent_turn(session_id=session_id, requester=requester,
                                          prompt=scenario.rendered_prompt(), scenario=scenario)
         ended = datetime.now(timezone.utc)
-        refs = [r.name for r in self.reader.query(session=session_id)]
+        # The plugin records the Chat session's own id, not the id we injected: read by what the turn reports.
+        resolved = turn.session_id or session_id
+        refs = [r.name for r in self.reader.query(session=resolved)]
         return RunResult(scenario.id, requester.key, turn.reply_text, turn.tool_calls, refs, turn.job_token,
-                         turn.exit_code, started, ended, session_id, self._oracle(scenario),
+                         turn.exit_code, started, ended, resolved, self._oracle(scenario),
                          self.transport.name, self.transport.live)
 
     def run_turn(self, session_id: str, requester: Requester, prompt: str) -> RunResult:

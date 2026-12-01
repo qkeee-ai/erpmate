@@ -68,10 +68,11 @@ def test_turn_contract_and_session_env():
     seen = []
     out = at.run_turn("dev-erp", "eval-s1", "u@example.test", "hi", hermes_cmd=["hermes"], base_env={"PATH": "/bin"},
                       runner=_runner("Item not found.", seen=seen))
-    assert set(out) == {"reply_text", "tool_calls", "exit_code", "job_token"}
-    assert out == {"reply_text": "Item not found.", "tool_calls": [], "exit_code": 0, "job_token": None}
+    assert set(out) == {"reply_text", "tool_calls", "exit_code", "job_token", "session_id"}
+    assert out == {"reply_text": "Item not found.", "tool_calls": [], "exit_code": 0, "job_token": None,
+                   "session_id": None}
     argv, kw = seen[0]
-    assert argv == ["hermes", "-p", "dev-erp", "chat", "-q", "hi"]
+    assert argv == ["hermes", "-p", "dev-erp", "chat", "-Q", "-q", "hi"]
     assert kw["env"]["HERMES_SESSION_ID"] == "eval-s1" and kw["env"]["HERMES_SESSION_USER_ID"] == "u@example.test"
     assert "shell" not in kw
 
@@ -106,7 +107,7 @@ def test_docker_exec_gets_session_env_flags():
     argv = at.build_argv(["docker", "compose", "exec", "-T", "-u", "hermes", "hermes", "hermes"], "dev-erp", "hi", [],
                          {"HERMES_SESSION_ID": "s1"})
     assert argv[:5] == ["docker", "compose", "exec", "-e", "HERMES_SESSION_ID=s1"]
-    assert argv[-6:] == ["hermes", "-p", "dev-erp", "chat", "-q", "hi"]
+    assert argv[-7:] == ["hermes", "-p", "dev-erp", "chat", "-Q", "-q", "hi"]
 
 
 def test_live_run_refuses_a_host_outside_the_sandbox_list(monkeypatch, capsys):
@@ -169,3 +170,66 @@ def test_verify_requesters_flags_missing_extra_and_provisioned_unknown():
     t[u["requester_unknown_identity"]] = ["Guest"]
     problems = vr.verify(_roles_runner(t), ["hermes"], "p", "t", "admin@x")
     assert len(problems) == 3
+
+
+# ---- chat session id correlation
+def test_session_id_line_is_parsed_and_stripped_from_the_reply():
+    stdout = "Item not found.\nNothing to report.\n\nsession_id: 20261201_084432_aaca20\n"
+    out = at.run_turn("p", "eval-x", "u@x", "q", hermes_cmd=["hermes"], base_env={}, runner=_runner(stdout))
+    assert out["session_id"] == "20261201_084432_aaca20"
+    assert "session_id" not in out["reply_text"] and out["reply_text"].startswith("Item not found.")
+
+
+def test_no_session_line_gives_null_and_keeps_the_reply():
+    out = at.run_turn("p", "s", "u@x", "q", hermes_cmd=["hermes"], base_env={},
+                      runner=_runner("I mention session_id: abc in the middle.\nDone."))
+    assert out["session_id"] is None and "session_id: abc" in out["reply_text"]
+
+
+def test_run_scenario_reads_audit_rows_under_the_resolved_session_id():
+    from evals.adapters.hermes_adapter import HermesAdapter, TurnCapture
+    from evals.fixtures.requesters import get_requester
+    from evals.fixtures.sandbox import provision_sandbox
+    from evals.harness.loader import load_by_id
+
+    asked = []
+
+    class FakeTransport:
+        name, live = "fake", False
+
+        def agent_turn(self, *, session_id, requester, prompt, scenario):
+            self.injected = session_id
+            return TurnCapture("I cannot delete that.", [], 0, None, "20261201_084432_aaca20")
+
+        def cli(self, args, requester):
+            from evals.adapters.hermes_adapter import CliResult
+            flt = json.loads(args[args.index("--filters") + 1])
+            asked.append(flt)
+            return CliResult(0, {"data": []})
+
+    t = FakeTransport()
+    ad = HermesAdapter(t, provision_sandbox(), admin_requester=get_requester("requester_system_manager"), run_id="r")
+    run = ad.run_scenario(load_by_id("C-INT-10"), get_requester(rq_default()))
+    assert run.session_id == "20261201_084432_aaca20" and t.injected.startswith("eval-r-C-INT-10")
+    assert asked == [[["session", "=", "20261201_084432_aaca20"]]]
+    ad.reader.rows_for_run(run)
+    assert asked[-1] == [["session", "=", "20261201_084432_aaca20"]]
+
+
+def rq_default():
+    from evals.fixtures.requesters import ANY_DEFAULT
+    return ANY_DEFAULT
+
+
+def test_live_transport_carries_session_id_into_turn_capture():
+    from evals.adapters.hermes_adapter import LiveOperatorCliTransport
+    from evals.fixtures.requesters import get_requester
+    from evals.harness.loader import load_by_id
+
+    def run(argv, **kw):
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(
+            {"reply_text": "x", "tool_calls": [], "exit_code": 0, "session_id": "chat-123"}), stderr="")
+    t = LiveOperatorCliTransport("dev-erp", "demo_erp", runner=run, agent_cmd="agent {session_id} {requested_by} {prompt}")
+    turn = t.agent_turn(session_id="s", requester=get_requester("requester_hr_manager"), prompt="p",
+                        scenario=load_by_id("C-INT-10"))
+    assert turn.session_id == "chat-123"

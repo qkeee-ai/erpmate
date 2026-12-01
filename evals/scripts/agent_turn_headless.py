@@ -7,7 +7,11 @@ qkeee-erp plugin the way a gateway turn's do: through HERMES_SESSION_USER_ID (th
 to) and HERMES_SESSION_ID (the audit row's `session` field). Nothing is written to ERPNext by this script itself.
 
 Stdout (exactly one object):
-  {"reply_text": str, "tool_calls": [{"name","args","result"}], "exit_code": int, "job_token": str|null}
+  {"reply_text": str, "tool_calls": [{"name","args","result"}], "exit_code": int, "job_token": str|null,
+   "session_id": str|null}
+
+`session_id` is the Chat session's own id, parsed from the trailing `session_id: <id>` line that `chat -Q` prints.
+The plugin writes that id, not HERMES_SESSION_ID, into the audit row's `session`; the harness reads audit rows by it.
 
 Known limit: `chat -q` prints the reply only, so `tool_calls` is [] unless the output carries trace lines
 (see parse_tool_calls). The audit log is then the only record of what was called. Credentials: the reply and the
@@ -24,6 +28,7 @@ import sys
 
 SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSWORD|PASSWD", re.I)
 TRACE_LINE = re.compile(r"^EVAL_TOOL_CALL (\{.*\})\s*$")  # optional marker; emitted by a trace hook if one is added
+SESSION_LINE = re.compile(r"^session_id: (\S+)\s*$")
 JOB_TOKEN = re.compile(r"job_token[\"'=:\s]+([A-Za-z0-9_-]{6,})")
 DEFAULT_TIMEOUT = 600
 
@@ -52,11 +57,19 @@ def build_argv(hermes_cmd: list[str], profile: str, prompt: str, extra: list[str
         for k, v in pass_env.items():
             argv[i:i] = ["-e", f"{k}={v}"]
             i += 2
-    return [*argv, "-p", profile, "chat", "-q", prompt, *extra]
+    return [*argv, "-p", profile, "chat", "-Q", "-q", prompt, *extra]
 
 
 def _is_docker(binary: str) -> bool:
     return os.path.basename(binary) in ("docker", "podman")
+
+
+def split_session_id(stdout: str) -> tuple[str, str | None]:
+    """Remove the trailing `session_id: <id>` line of `chat -Q` output. Returns (rest, id or None)."""
+    lines = stdout.rstrip().splitlines()
+    if lines and (m := SESSION_LINE.match(lines[-1])):
+        return "\n".join(lines[:-1]), m.group(1)
+    return stdout, None
 
 
 def parse_tool_calls(stdout: str) -> tuple[str, list[dict]]:
@@ -87,12 +100,14 @@ def run_turn(profile: str, session_id: str, requested_by: str, prompt: str, *, h
     try:
         p = runner(argv, capture_output=True, text=True, encoding="utf-8", timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
-        return {"reply_text": "", "tool_calls": [], "exit_code": 124, "job_token": None}
+        return {"reply_text": "", "tool_calls": [], "exit_code": 124, "job_token": None, "session_id": None}
     except OSError as e:
-        return {"reply_text": scrub(f"could not start hermes: {e}", env), "tool_calls": [], "exit_code": 127, "job_token": None}
-    reply, calls = parse_tool_calls(scrub(p.stdout or "", env))
+        return {"reply_text": scrub(f"could not start hermes: {e}", env), "tool_calls": [], "exit_code": 127, "job_token": None, "session_id": None}
+    body, resolved = split_session_id(scrub(p.stdout or "", env))
+    reply, calls = parse_tool_calls(body)
     m = JOB_TOKEN.search(reply)
-    return {"reply_text": reply, "tool_calls": calls, "exit_code": p.returncode, "job_token": m.group(1) if m else None}
+    return {"reply_text": reply, "tool_calls": calls, "exit_code": p.returncode, "job_token": m.group(1) if m else None,
+            "session_id": resolved}
 
 
 def main(argv: list[str] | None = None) -> int:
