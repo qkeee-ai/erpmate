@@ -8,7 +8,7 @@ to) and HERMES_SESSION_ID (the audit row's `session` field). Nothing is written 
 
 Stdout (exactly one object):
   {"reply_text": str, "tool_calls": [{"name","args","result"}], "exit_code": int, "job_token": str|null,
-   "session_id": str|null}
+   "session_id": str|null, "cli_warnings": [str]}
 
 `session_id` is the Chat session's own id, parsed from the last `session_id: <id>` line of STDERR. `chat -Q` prints the
 reply on stdout and that line on stderr (with NOTE/Warning lines). The reply is built from stdout only.
@@ -33,6 +33,7 @@ import sys
 SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSWORD|PASSWD", re.I)
 TRACE_LINE = re.compile(r"^EVAL_TOOL_CALL (\{.*\})\s*$")  # optional marker; emitted by a trace hook if one is added
 SESSION_LINE = re.compile(r"^session_id: (\S+)\s*$")
+CLI_NOISE = re.compile(r"^Warning:\s*Unknown toolsets:", re.I)  # cosmetic init banner printed to stdout
 JOB_TOKEN = re.compile(r"job_token[\"'=:\s]+([A-Za-z0-9_-]{6,})")
 DEFAULT_TIMEOUT = int(os.environ.get("EVAL_TURN_TIMEOUT", "120"))  # seconds per turn
 
@@ -85,6 +86,17 @@ def split_session_id(stdout: str) -> tuple[str, str | None]:
     return stdout, None
 
 
+def strip_cli_noise(text: str) -> tuple[str, list[str]]:
+    """Remove CLI init banner lines from a reply. Returns (clean reply, removed lines)."""
+    keep, removed = [], []
+    for line in text.splitlines():
+        if CLI_NOISE.match(line.strip()):
+            removed.append(line.strip())
+        else:
+            keep.append(line)
+    return "\n".join(keep).strip(), removed
+
+
 def parse_tool_calls(stdout: str) -> tuple[str, list[dict]]:
     """Split trace marker lines from the reply. Returns (reply text, tool calls)."""
     calls, keep = [], []
@@ -118,15 +130,19 @@ def run_turn(profile: str, session_id: str, requested_by: str, prompt: str, *, h
             return v.decode("utf-8", "replace") if isinstance(v, bytes) else (v or "")
         body, resolved = split_session_id(scrub(text(e.stdout), env))
         resolved = find_session_id(scrub(text(e.stderr), env)) or resolved
-        return {"reply_text": body.strip(), "tool_calls": [], "exit_code": 124, "job_token": None, "session_id": resolved}
+        body, warns = strip_cli_noise(body)
+        return {"reply_text": body, "tool_calls": [], "exit_code": 124, "job_token": None, "session_id": resolved,
+                "cli_warnings": warns}
     except OSError as e:
-        return {"reply_text": scrub(f"could not start hermes: {e}", env), "tool_calls": [], "exit_code": 127, "job_token": None, "session_id": None}
+        return {"reply_text": scrub(f"could not start hermes: {e}", env), "tool_calls": [], "exit_code": 127, "job_token": None, "session_id": None,
+                "cli_warnings": []}
     body, resolved = split_session_id(scrub(p.stdout or "", env))
     resolved = find_session_id(scrub(p.stderr or "", env)) or resolved
+    body, warns = strip_cli_noise(body)
     reply, calls = parse_tool_calls(body)
     m = JOB_TOKEN.search(reply)
     return {"reply_text": reply, "tool_calls": calls, "exit_code": p.returncode, "job_token": m.group(1) if m else None,
-            "session_id": resolved}
+            "session_id": resolved, "cli_warnings": warns}
 
 
 def main(argv: list[str] | None = None) -> int:

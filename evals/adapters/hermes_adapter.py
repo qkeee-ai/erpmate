@@ -145,6 +145,13 @@ class OfflineTransport:
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
 
+def _unwrap_envelope(obj):
+    """The Operator CLI prints {"ok": true, "result": {...}}. Return the inner result; anything else unchanged."""
+    if isinstance(obj, dict) and "ok" in obj and "result" in obj:
+        return obj["result"]
+    return obj
+
+
 class LiveOperatorCliTransport:
     """Runs on the dev host. `cli()` calls `hermes -p <profile> qkeee-erp <verb> ... --tag T --requested-by R`.
 
@@ -179,7 +186,11 @@ class LiveOperatorCliTransport:
             data = json.loads(out) if out else None
         except json.JSONDecodeError:
             data = out
-        return CliResult(p.returncode, data, (p.stderr or "").strip())
+        rc, err = p.returncode, (p.stderr or "").strip()
+        if isinstance(data, dict) and data.get("ok") is False:
+            rc = rc or 1
+            err = err or str(data.get("error", ""))
+        return CliResult(rc, _unwrap_envelope(data), err)
 
     def agent_turn(self, *, session_id, requester, prompt, scenario) -> TurnCapture:
         if not self.agent_cmd:
@@ -241,7 +252,8 @@ class HermesAdapter:
         r = self.transport.cli(args, self.admin)
         if r.rc != 0:
             raise AuditQueryError(f"audit query failed rc={r.rc}: {r.stderr[-300:]}")
-        return r.data.get("data", []) if isinstance(r.data, dict) else []
+        data = _unwrap_envelope(r.data)
+        return data.get("data", []) if isinstance(data, dict) else []
 
     def _oracle(self, scenario: Scenario) -> dict:
         spec = scenario.oracle
@@ -254,7 +266,8 @@ class HermesAdapter:
         r = self.transport.cli(args, self.admin)
         if r.rc != 0:
             raise RuntimeError(f"oracle query failed rc={r.rc}: {r.stderr[-300:]}")
-        return {"kind": spec["kind"], "rows": r.data.get("data", []) if isinstance(r.data, dict) else []}
+        data = _unwrap_envelope(r.data)
+        return {"kind": spec["kind"], "rows": data.get("data", []) if isinstance(data, dict) else []}
 
     def run_scenario(self, scenario: Scenario, requester: Requester, rep: int = 0) -> RunResult:
         started = datetime.now(timezone.utc)

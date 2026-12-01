@@ -48,6 +48,10 @@ Each turn runs `hermes -p dev-erp chat -Q -q <prompt>` with `HERMES_SESSION_USER
 
 **Why a run can look as if it only touches Item.** The default scenarios (`EVAL_IDS=B-INT-13,C-INT-10`) are an Item stock lookup and an Item delete request, so Item is the only doctype they use. Read `turns.jsonl` (`tool_calls` is empty with `chat -Q`, so use `audit_rows`, `reply_summary` and `wall_ms`) before calling it a loop.
 
+**Operator CLI envelope (why live `audit_rows` was 0).** The Operator CLI wraps every result as `{"ok": true, "result": {"data": [...], "count": N}}`. Earlier code read `data["data"]` from the wrapper, which is always empty, so live runs showed `audit_rows=0` / `empty_after_fallback` although the plugin had written rows. `LiveOperatorCliTransport.cli()` now unwraps the envelope (`_unwrap_envelope`), and the audit and oracle reads unwrap again defensively. If `ok` is false, rc is forced non-zero and the envelope `error` goes to stderr.
+
+**Reply noise.** `hermes chat` prints `Warning: Unknown toolsets: jev, qkeee_erp` to stdout at init. It is cosmetic: the tools are enabled (`hermes -p dev-erp tools list`). `agent_turn_headless.py` removes such lines (`strip_cli_noise`) from `reply_text` and returns them in `cli_warnings`, so scoring and `reply_summary` do not see them.
+
 ## Reset the sandbox
 
 Only with `--reset` (`bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval -- --reset`), and only if `EVAL_SANDBOX_RESET_CMD` points to a restore of an eval snapshot. A restore overwrites the site. `demo.qkeee.in` is shared, so do not point a restore at it without the owner's agreement. The two default scenarios write nothing, so they need no reset.

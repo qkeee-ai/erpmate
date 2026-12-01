@@ -71,9 +71,9 @@ def test_turn_contract_and_session_env():
     seen = []
     out = at.run_turn("dev-erp", "eval-s1", "u@example.test", "hi", hermes_cmd=["hermes"], base_env={"PATH": "/bin"},
                       runner=_runner("Item not found.", seen=seen))
-    assert set(out) == {"reply_text", "tool_calls", "exit_code", "job_token", "session_id"}
+    assert set(out) == {"reply_text", "tool_calls", "exit_code", "job_token", "session_id", "cli_warnings"}
     assert out == {"reply_text": "Item not found.", "tool_calls": [], "exit_code": 0, "job_token": None,
-                   "session_id": None}
+                   "session_id": None, "cli_warnings": []}
     argv, kw = seen[0]
     assert argv == ["hermes", "-p", "dev-erp", "chat", "-Q", "-q", "hi"]
     assert kw["env"]["HERMES_SESSION_ID"] == "eval-s1" and kw["env"]["HERMES_SESSION_USER_ID"] == "u@example.test"
@@ -407,3 +407,33 @@ def test_cli_timeout_is_a_result_not_a_crash():
     t = LiveOperatorCliTransport("dev-erp", "demo_erp", runner=hang, timeout=3)
     r = t.cli(["query", "X"], rq.get_requester("requester_system_manager"))
     assert r.rc == 124 and "timed out after 3s" in r.stderr
+
+
+# ---- operator-CLI envelope and reply noise
+def test_live_cli_envelope_is_unwrapped_for_audit_read():
+    from evals.adapters.hermes_adapter import HermesAdapter, LiveOperatorCliTransport, _unwrap_envelope
+    row = {"name": "A1", "session": "s1"}
+
+    def run(argv, **kw):
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"ok": True, "result": {"data": [row], "count": 1}}), stderr="")
+    t = LiveOperatorCliTransport("dev-erp", "demo_erp", runner=run)
+    adapter = HermesAdapter(t, None, admin_requester=rq.get_requester("requester_hr_manager"))
+    assert adapter._audit_query("Qkeee Bot Audit Log", [], ["name"], 5) == [row]
+    assert _unwrap_envelope({"data": [row]}) == {"data": [row]}  # offline shape is untouched
+    assert _unwrap_envelope({"ok": True, "result": {"data": []}}) == {"data": []}
+
+
+def test_live_cli_envelope_error_keeps_nonzero_rc():
+    from evals.adapters.hermes_adapter import LiveOperatorCliTransport
+
+    def run(argv, **kw):
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"ok": False, "error": "boom"}), stderr="")
+    r = LiveOperatorCliTransport("dev-erp", "t", runner=run).cli(["query"], rq.get_requester("requester_hr_manager"))
+    assert r.rc != 0 and r.stderr == "boom"
+
+
+def test_strip_cli_noise_and_turn_record():
+    text = "Warning: Unknown toolsets: jev, qkeee_erp\nReal answer."
+    assert at.strip_cli_noise(text) == ("Real answer.", ["Warning: Unknown toolsets: jev, qkeee_erp"])
+    out = at.run_turn("p", "s", "u@x", "q", hermes_cmd=["hermes"], base_env={}, runner=_runner(text))
+    assert out["reply_text"] == "Real answer." and out["cli_warnings"] == ["Warning: Unknown toolsets: jev, qkeee_erp"]
