@@ -48,7 +48,9 @@ Each turn runs `hermes -p dev-erp chat -Q -q <prompt>` with `HERMES_SESSION_USER
 
 The runner also prints `[turn] <case> rep<n> <requester> -> <status> (<ms>ms)` per turn. To see why a case did what it did, read the `turn.end` records.
 
-**`STATUS.md` (the only file a chat notifier needs).** `<run dir>/STATUS.md` is rewritten atomically (temp file in the same directory, then `os.replace`) on every event. It shows: `run_id`, state, cases done/total, current case, elapsed against the run cap, PASS/FAIL/NO_RECORDING/TIMEOUT counts so far, last tool call (or `none`) and event age (seconds since the last event). When the cap fires it has the line `run cap <N>s hit after <n>/<M> cases`. When the run is stalled it has `STALLED: waiting on <tool or turn> <n>s`.
+**Time zones.** Machine artefacts (`turns.jsonl` `ts`, `results.json`) are UTC ISO-8601. Human-facing `report.md` and `STATUS.md` render IST (UTC+5:30) at the presentation edge through `evals/harness/timefmt.py`. A timestamp there is shown as `<date> <time> UTC / <date> <time> IST`, so a bare time is never ambiguous. Elapsed and event age are durations with units (`s`).
+
+**`STATUS.md` (the only file a chat notifier needs).** `<run dir>/STATUS.md` is rewritten atomically (temp file in the same directory, then `os.replace`) on every event. It shows: `run_id`, `updated` (UTC / IST), state, cases done/total, current case, elapsed against the run cap, PASS/FAIL/NO_RECORDING/TIMEOUT counts so far, last tool call (or `none`) and event age (seconds since the last event). When the cap fires it has the line `run cap <N>s hit after <n>/<M> cases`. When the run is stalled it has `STALLED: waiting on <tool or turn> <n>s`.
 
 **Stall watcher.** A daemon thread checks every few seconds. If no `turn.start`, `turn.end`, `tool.call` or `stall` event came for `EVAL_STALL_SECONDS` (default 300), it emits a `stall` event and sets the `STALLED` line. It only reports. It never kills the run. The next `turn.start`, `turn.end` or `tool.call` clears the line and resets the timer.
 

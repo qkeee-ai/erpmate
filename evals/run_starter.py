@@ -26,6 +26,7 @@ from evals.adapters.hermes_adapter import (HermesAdapter, LiveOperatorCliTranspo
 from evals.fixtures import requesters as rq  # noqa: E402
 from evals.fixtures.sandbox import OFFLINE_ENDPOINT, ProductionGuardError, provision_sandbox  # noqa: E402
 from evals.harness import loader  # noqa: E402
+from evals.harness.timefmt import dual  # noqa: E402
 from evals.harness.repeat_runner import reps_for, run_repeated  # noqa: E402
 from evals.harness.turn_log import TurnLog, scrub_args, summarise  # noqa: E402
 from evals.scorers import code_checks  # noqa: E402
@@ -239,12 +240,13 @@ def main(argv: list[str] | None = None) -> int:
     turn_log.emit("run.end", counts=counts, capped=capped)
     turn_log.stop_watcher()
     cfg = run_config("offline_dry_run" if a.dry_run else "live", model)
-    table = render_table(rows, f"# {label}\n\nrun_id `{adapter.run_id}` | commit `{cfg['repo_commit']}` | SOUL.md sha256 `{cfg['soul_md_sha256'][:12]}`")
+    generated = datetime.now(timezone.utc)
+    table = render_table(rows, f"# {label}\n\ngenerated {dual(generated)} | run_id `{adapter.run_id}` | commit `{cfg['repo_commit']}` | SOUL.md sha256 `{cfg['soul_md_sha256'][:12]}`")
     print(table)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "report.md").write_text(table + "\n", encoding="utf-8")
     (out_dir / "results.json").write_text(json.dumps(
-        {"label": label, "live": not a.dry_run, "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        {"label": label, "live": not a.dry_run, "generated_at_utc": generated.isoformat(),
          "run_config": cfg, "results": rows}, indent=2, default=str) + "\n", encoding="utf-8")
     print(f"\nsummary: {counts}")
     if capped:

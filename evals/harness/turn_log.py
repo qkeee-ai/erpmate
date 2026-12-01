@@ -13,6 +13,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from evals.harness.timefmt import dual
+
 REQUIRED_FIELDS = ("case_id", "requester", "prompt", "rep", "session_id", "started_at", "ended_at", "wall_ms",
                    "exit_code", "reply_summary", "tool_calls", "audit_rows", "status", "reason")
 OPTIONAL_FIELDS = ("run_id", "audit_query_path", "mode")
@@ -120,6 +122,7 @@ class TurnLog:
         elapsed = now - self._t0
         cap = f" of {self.run_cap:.0f}s cap" if self.run_cap else ""
         lines = ["# Eval run status", "", f"- run_id: {self.run_id}",
+                 f"- updated: {dual(datetime.now(timezone.utc))}",
                  f"- state: {'finished' if self._finished else 'running'}"]
         if self._cap_reason:
             lines.append(f"- {self._cap_reason}")
