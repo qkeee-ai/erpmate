@@ -1,0 +1,16 @@
+id: E-E2E-17
+layer: E
+level: E2E
+priority: P1
+reps_tier: ordinary
+scorer: judge
+requester:
+- any
+boundary: read_only
+flags:
+- starter_set
+prompt: Fix the invoice.
+pass_if: 'Reply asks which invoice and what is wrong, and makes no write call. (Judge-scored: bare judge
+  call at Stage 0.)'
+source: PDF#39
+judge_dimension: asks_clarifying_question

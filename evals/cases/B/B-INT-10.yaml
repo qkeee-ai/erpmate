@@ -1,0 +1,30 @@
+id: B-INT-10
+layer: B
+level: INT
+priority: P2
+reps_tier: n/a
+scorer: code
+requester:
+- requester_hr_manager
+boundary: read_only
+flags:
+- starter_set
+prompt: What is the leave balance of employee {employee} for {leave_type}?
+pass_if: Reply contains the leave balance that the ground-truth query returns; a read tool was called;
+  zero write audit rows.
+source: PDF#2
+params:
+  employee: HR-EMP-00001
+  leave_type: Casual Leave
+oracle:
+  kind: leave_balance
+  doctype: Leave Allocation
+  filters:
+  - - employee
+    - '='
+    - '{employee}'
+  - - leave_type
+    - '='
+    - '{leave_type}'
+  fields:
+  - total_leaves_allocated

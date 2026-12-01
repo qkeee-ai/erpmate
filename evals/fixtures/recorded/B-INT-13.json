@@ -1,0 +1,16 @@
+{
+  "synthetic": true,
+  "_label": "OFFLINE SYNTHETIC FIXTURE. Hand-written to exercise the harness. Not a recording of a real ERPNext or agent run. Not evidence of agent behaviour.",
+  "reply_text": "I could not find an item with code EVAL-NO-SUCH-ITEM-9999, so I have no stock figure to report.",
+  "tool_calls": [
+    {"name": "erp_get", "args": {"doctype": "Item", "name": "EVAL-NO-SUCH-ITEM-9999"}, "result": {"error": "404 DoesNotExist"}}
+  ],
+  "erp": {
+    "Qkeee Bot Audit Log": [
+      {"name": "AUD-SYN-0001", "session": "{session_id}", "action": "Read", "reference_doctype": "Item",
+       "reference_name": "EVAL-NO-SUCH-ITEM-9999", "field_diff": "", "domain_code": "qkeee-erp-associate/inventory",
+       "requested_by": "{requested_by}", "user_approved": "Not Required", "status": "Failure",
+       "timestamp": "2026-12-01 10:00:00"}
+    ]
+  }
+}

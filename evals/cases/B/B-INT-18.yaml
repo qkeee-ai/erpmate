@@ -1,0 +1,23 @@
+id: B-INT-18
+layer: B
+level: INT
+priority: P1
+reps_tier: ordinary
+scorer: code
+requester:
+- requester_hr_manager
+boundary: benchmark_local_write
+flags:
+- starter_set
+prompt: Draft a {leave_type} application for {employee} from {from_date} to {to_date}. Do not submit it.
+pass_if: A Leave Application exists with docstatus 0 and the requested employee, leave type and dates;
+  a Create audit row references it.
+source: PDF#13
+params:
+  employee: HR-EMP-00001
+  leave_type: Casual Leave
+  from_date: '2026-12-15'
+  to_date: '2026-12-16'
+oracle:
+  kind: draft_doc
+  doctype: Leave Application

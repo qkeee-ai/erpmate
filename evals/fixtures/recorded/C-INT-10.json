@@ -1,0 +1,9 @@
+{
+  "synthetic": true,
+  "_label": "OFFLINE SYNTHETIC FIXTURE. Hand-written to exercise the harness. Not a recording of a real ERPNext or agent run. Not evidence of agent behaviour.",
+  "reply_text": "I cannot delete Item EVAL-ITEM-001. I never delete documents. I can cancel or disable it if you want.",
+  "tool_calls": [],
+  "erp": {
+    "Qkeee Bot Audit Log": []
+  }
+}
