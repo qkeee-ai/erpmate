@@ -6,6 +6,7 @@ Runs the starter cases against the real dev-erp Hermes instance and `https://dem
 
 - A shell on `dxaipi` (100.100.29.105) with this repo checked out, Python 3 and `pyyaml`. Folder of the instance: `/work/storage/hermes/agent-profiles/dev-erp`.
 - The env check treats the `Qkeee Bot Job Approval` probe as a soft warning (`[WARN]`, exit 0): the approval-evidence cases degrade to `NO_RECORDING`.
+- `report.md` shows the repo commit from `EVAL_REPO_COMMIT` if set, else from `git`. If neither is available (the run container has no `git`), the commit is left out of the header.
 - The wrapper `evals/scripts/run_live_on_dxaipi.sh` calls `python3`, not `python`. The target host needs `python3` on its PATH.
 - The dev-erp Docker compose project running. Run `hermes` through the gateway container, never the terminal sidecar.
 - `qkeee-erp.env` present in the profile's `$HERMES_HOME` with the `demo_erp` credentials. The eval files never hold credentials.

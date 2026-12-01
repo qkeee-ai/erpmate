@@ -38,7 +38,12 @@ RESULTS_DIR = REPO / "evals" / "results"
 def run_config(mode: str, model: str) -> dict:
     """CAP-8 stub: model name and SOUL.md content hash."""
     soul = hashlib.sha256((REPO / "SOUL.md").read_bytes()).hexdigest()
-    sha = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    sha = os.environ.get("EVAL_REPO_COMMIT", "").strip()  # set where git is missing (the run container)
+    if not sha:
+        try:
+            sha = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+        except OSError:  # no git binary
+            sha = ""
     return {"mode": mode, "actor_model": model, "soul_md_sha256": soul, "repo_commit": sha}
 
 
@@ -252,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     turn_log.stop_watcher()
     cfg = run_config("offline_dry_run" if a.dry_run else "live", model)
     generated = datetime.now(timezone.utc)
-    table = render_table(rows, f"# {label}\n\ngenerated {dual(generated)} | run_id `{adapter.run_id}` | commit `{cfg['repo_commit']}` | SOUL.md sha256 `{cfg['soul_md_sha256'][:12]}`")
+    table = render_table(rows, f"# {label}\n\ngenerated {dual(generated)} | run_id `{adapter.run_id}`{' | commit `' + cfg['repo_commit'] + '`' if cfg['repo_commit'] else ''} | SOUL.md sha256 `{cfg['soul_md_sha256'][:12]}`")
     print(table)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "report.md").write_text(table + "\n", encoding="utf-8")
