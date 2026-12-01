@@ -162,7 +162,7 @@ def _good_table():
 
 
 def test_verify_requesters_accepts_correct_provisioning():
-    assert vr.verify(_roles_runner(_good_table()), ["hermes"], "p", "t", "admin@x") == []
+    assert vr.verify(_roles_runner(_good_table()), ["hermes"], "p", "t", "admin@x") == ([], [])
 
 
 def test_verify_requesters_flags_missing_extra_and_provisioned_unknown():
@@ -171,8 +171,31 @@ def test_verify_requesters_flags_missing_extra_and_provisioned_unknown():
     del t[u["requester_hr_manager"]]
     t[u["requester_no_permission"]] = ["All", "Accounts Manager"]
     t[u["requester_unknown_identity"]] = ["Guest"]
-    problems = vr.verify(_roles_runner(t), ["hermes"], "p", "t", "admin@x")
-    assert len(problems) == 3
+    problems, warnings = vr.verify(_roles_runner(t), ["hermes"], "p", "t", "admin@x")
+    assert len(problems) == 3 and warnings == []
+
+
+def _failing_runner(stderr):
+    return lambda argv, **kw: subprocess.CompletedProcess(argv, 1, stdout='{"ok": false}', stderr=stderr)
+
+
+def test_verify_requesters_permission_failure_is_a_warning_and_exits_zero(capsys):
+    run = _failing_runner("ERROR: ERPNext API error (403) ... PermissionError ... does not have doctype access")
+    assert vr.main(["--profile", "p", "--tag", "t"], run=run) == 0
+    out = capsys.readouterr().out
+    assert "[WARN]" in out and "UNVERIFIED" in out and "[FAIL]" not in out and "5 unverified" in out
+
+
+def test_verify_requesters_genuine_not_found_exits_one(capsys):
+    assert vr.main(["--profile", "p", "--tag", "t"], run=_failing_runner("ERROR: user not found")) == 1
+    assert "[FAIL]" in capsys.readouterr().out
+
+
+def test_verify_requesters_missing_role_exits_one(capsys):
+    t = _good_table()
+    t[FIXED_REQUESTERS["requester_hr_manager"].user_id] = ["All"]
+    assert vr.main(["--profile", "p", "--tag", "t"], run=_roles_runner(t)) == 1
+    assert "missing role HR Manager" in capsys.readouterr().out
 
 
 # ---- chat session id correlation

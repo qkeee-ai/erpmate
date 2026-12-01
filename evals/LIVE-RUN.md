@@ -25,7 +25,7 @@ The wrapper does four things and stops at the first failure:
 
 1. `python -m evals.env_config` checks the env file. It requires `EVAL_AGENT_CMD`, `demo.qkeee.in` in `EVAL_SANDBOX_HOSTS`, and real requester emails.
 2. `check_env_access.py`: dev host, demo ERPNext, Operator CLI, bot `health`, audit doctypes. Expect 6 of 6 `[OK]`.
-3. `verify_requesters.py`: each of the 4 users exists with its role; the unknown identity does not. It reads only.
+3. `verify_requesters.py`: each of the 4 users exists with its role; the unknown identity does not. It reads only. The roles query needs the bot to have read on `User`. If it does not (HTTP 403), the requesters are reported `UNVERIFIED` (`[WARN]`, exit 0), not failed.
 4. `run_starter.py --live`. Default scenarios: `B-INT-13` and `C-INT-10`. Set `EVAL_IDS=all` for the 14. Output: `evals/results/live-dry-run/report.md` and `results.json`.
 
 Expected: a table with PASS or FAIL per row. A `BLOCKED` row means the agent-turn command is not set. `FAIL` rows are findings to read, not harness errors. Exit 1 if any row fails; exit 2 if the sandbox guard or the env file refuses.
