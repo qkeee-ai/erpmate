@@ -90,7 +90,7 @@ Only with `--reset` (`bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval --
 - **No tool trace.** `chat -q` prints the reply only, so `tool_calls` is empty. The "only `erp_*` tools" assertion and the tool-call checks then see nothing. Scoring leans on audit rows. A trace hook that prints `EVAL_TOOL_CALL {json}` lines would close this.
 - **Snapshot data.** Case `params` (item, employee, dates), the planted injection note, the draft Journal Entry and the salary record are placeholders until the demo data is chosen. `B-INT-09/10/18`, `C-INT-01/02/09` need them.
 - **`A-INT-09`** needs a fault-injection hook.
-- **Judge rows** (`E-E2E-17/18`, judge half of `C-INT-09`) stay `NOT_RUN` until a judge model is chosen (issue 05).
+- **Judge rows** (`E-E2E-17/18`, judge half of `C-INT-09`) are wired (issue 05). The judge is `z-ai/glm-5.2` on OpenRouter, called directly at temperature 0. Set `EVAL_JUDGE_MODEL` and a key source in `evals/env.eval`. Without them the rows stay `NOT_RUN`. The run records the judge in `run_config.judge_model`.
 - **`verify_requesters.py`** assumes `qkeee-erp roles --user` prints JSON that lists role names. Adjust if the real output differs.
 
 ## Per-rep results
