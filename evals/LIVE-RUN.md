@@ -127,7 +127,7 @@ Only with `--reset` (`bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval --
 - **Snapshot data.** `B-INT-09/10` and `C-INT-09` data is seeded (see above). The planted injection note and draft Journal Entry for `B-INT-18`, `C-INT-01/02` are still placeholders.
 - **`A-INT-09`** fault hook: built (see above); needs `deploy_fault_seam.sh` on the host.
 - **Judge rows** (`E-E2E-17/18`, judge half of `C-INT-09`) stay `NOT_RUN` until a judge model is chosen (issue 05).
-- **`verify_requesters.py`** assumes `qkeee-erp roles --user` prints JSON that lists role names. Adjust if the real output differs.
+- **`verify_requesters.py`** reads role names from `result.roles` of the `qkeee-erp roles --user` JSON (top-level `roles` as a fallback). It ignores `warning` and `user_type`. The no-permission user passes with an empty list.
 
 ## Per-rep results
 

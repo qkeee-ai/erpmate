@@ -30,14 +30,15 @@ FORBIDDEN = {"requester_hr_manager": {"System Manager", "Accounts User"},
              "requester_accounts_user": {"System Manager", "Accounts Manager", "HR Manager"}}
 
 
-def _strings(obj) -> set[str]:
-    if isinstance(obj, str):
-        return {obj}
-    if isinstance(obj, dict):
-        return set().union(*[_strings(v) for v in obj.values()]) if obj else set()
-    if isinstance(obj, list):
-        return set().union(*[_strings(v) for v in obj]) if obj else set()
-    return set()
+def role_names(payload) -> set[str] | None:
+    """Role names from the `qkeee-erp roles` JSON: {"ok": true, "result": {"roles": [...], "warning": ..., ...}}.
+    Reads `result.roles` (a top-level `roles` is the fallback). Nothing else in the response is a role: `warning`,
+    `user_type` and `user` are text about the user, not roles. Returns None when there is no roles list at all."""
+    body = payload.get("result", payload) if isinstance(payload, dict) else None
+    roles = body.get("roles") if isinstance(body, dict) else None
+    if not isinstance(roles, list):
+        return None
+    return {r if isinstance(r, str) else r.get("role") for r in roles if isinstance(r, str) or (isinstance(r, dict) and r.get("role"))}
 
 
 PERMISSION_SIGNALS = ("permissionerror", "(403)", "no permission", "does not have doctype access")
@@ -55,9 +56,10 @@ def roles_of(run, hermes_cmd, profile, tag, admin_email, email):
     if p.returncode != 0:
         return None, f"{p.stdout or ''}\n{p.stderr or ''}".strip() or f"exit {p.returncode}"
     try:
-        return _strings(json.loads(p.stdout)), ""
+        roles = role_names(json.loads(p.stdout))
     except json.JSONDecodeError:
         return None, "roles output is not JSON"
+    return (roles, "") if roles is not None else (None, "roles output has no roles list")
 
 
 def verify(run, hermes_cmd, profile, tag, admin_email) -> tuple[list[str], list[str]]:

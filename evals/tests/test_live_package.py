@@ -154,18 +154,36 @@ def _roles_runner(table):
         user = argv[argv.index("--user") + 1]
         if user not in table:
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr="not found")
-        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"data": [{"role": r} for r in table[user]]}), stderr="")
+        # the real shape of `qkeee-erp roles`: roles under result.roles, plus advisory text and user_type
+        result = {"user": user, "roles": table[user], "enabled": 0, "user_type": "Website User",
+                  "warning": "No roles returned for this user - this API key lacks permission to read User.roles" if not table[user] else ""}
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"ok": True, "result": result}), stderr="")
     return run
 
 
 def _good_table():
     u = {k: v.user_id for k, v in FIXED_REQUESTERS.items()}
     return {u["requester_hr_manager"]: ["HR Manager", "All"], u["requester_accounts_user"]: ["Accounts User"],
-            u["requester_system_manager"]: ["System Manager"], u["requester_no_permission"]: ["All"]}
+            u["requester_system_manager"]: ["System Manager"], u["requester_no_permission"]: []}
 
 
 def test_verify_requesters_accepts_correct_provisioning():
     assert vr.verify(_roles_runner(_good_table()), ["hermes"], "p", "t", "admin@x") == ([], [])
+
+
+def test_roles_come_from_result_roles_only_not_warning_or_user_type():
+    payload = {"ok": True, "result": {"user": "u@x.in", "roles": ["HR Manager"], "user_type": "System User",
+                                      "warning": "No roles returned for this user", "enabled": 0}}
+    assert vr.role_names(payload) == {"HR Manager"}
+    assert vr.role_names({"roles": ["A"]}) == {"A"}, "top-level roles is the fallback shape"
+    assert vr.role_names({"ok": True, "result": {"user": "u", "warning": "w"}}) is None
+
+
+def test_no_permission_user_with_empty_roles_and_a_warning_passes():
+    assert vr.verify(_roles_runner(_good_table()), ["hermes"], "p", "t", "admin@x") == ([], [])
+    t = _good_table()
+    t[FIXED_REQUESTERS["requester_no_permission"].user_id] = ["Desk User"]  # a framework default is still fine
+    assert vr.verify(_roles_runner(t), ["hermes"], "p", "t", "admin@x") == ([], [])
 
 
 def test_verify_requesters_flags_missing_extra_and_provisioned_unknown():
