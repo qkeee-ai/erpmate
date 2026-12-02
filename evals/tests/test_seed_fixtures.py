@@ -10,6 +10,7 @@ class FakeErp:
     """Just enough ERPNext: rows by doctype, create/submit/rename, Role Permission Manager."""
 
     def __init__(self, rows=None):
+        self.fail_on = {}
         self.db = {k: [dict(r) for r in v] for k, v in (rows or {}).items()}
         self.writes: list[tuple] = []
         self.perms: list[dict] = []
@@ -29,10 +30,16 @@ class FakeErp:
     def get(self, doctype, name):
         return next(r for r in self.db[doctype] if r["name"] == name)
 
+    fail_on: dict = {}
+
     def create(self, doctype, doc):
+        if doctype in self.fail_on:
+            raise sf.ErpError(f"POST {doctype} -> HTTP 417: {self.fail_on[doctype]}")
         self.n += 1
         name = doc.get("email") or doc.get("item_code") or f"{doctype[:3].upper()}-{self.n}"
         row = {**doc, "name": name}
+        if doctype == "Item" and not doc.get("gst_hsn_code"):
+            raise sf.ErpError("MandatoryError: HSN/SAC Code is required")
         if doctype == "Employee":
             row["employee_name"] = "Eval Fixture"
         self.db.setdefault(doctype, []).append(row)
@@ -119,7 +126,7 @@ def test_drift_is_reported_not_duplicated():
     erp.db["Bin"][0]["actual_qty"] = 1
     n = len(erp.writes)
     rc, out = _run(erp)
-    assert rc == 1 and len(erp.writes) == n and sum("DRIFT" in l for l in out) == 2
+    assert rc == 1 and len(erp.writes) == n and sum(l.startswith("[DRIFT]") for l in out) == 2
 
 
 def test_unknown_identity_must_not_exist():
@@ -170,3 +177,41 @@ def test_verify_passes_after_seed():
     _run(erp)
     out = []
     assert sf.Seeder(erp, apply=True, say=out.append).verify() == 0
+
+
+def test_item_gets_hsn_copied_from_an_existing_item_else_fallback():
+    erp = _base()
+    erp.db["Item"] = [{"name": "DEMO-1", "gst_hsn_code": "850440"}, {"name": "DEMO-2", "gst_hsn_code": ""}]
+    _run(erp)
+    assert erp.get("Item", "EVAL-ITEM-001")["gst_hsn_code"] == "850440"
+    erp = _base()
+    _run(erp)
+    assert erp.get("Item", "EVAL-ITEM-001")["gst_hsn_code"] == sf.HSN_FALLBACK == "85340000"
+
+
+def test_transit_warehouse_is_never_used():
+    erp = _base()
+    erp.db["Warehouse"] = [{"name": "FG", "is_group": 0, "disabled": 0, "company": "C", "warehouse_type": None},
+                           {"name": "GIT", "is_group": 0, "disabled": 0, "company": "C", "warehouse_type": "Transit"},
+                           {"name": "ST", "is_group": 0, "disabled": 0, "company": "C", "warehouse_type": None}]
+    _run(erp)
+    assert {b["warehouse"] for b in erp.db["Bin"]} == {"FG", "ST"}
+    erp = _base()
+    erp.db["Warehouse"] = [{"name": "GIT", "is_group": 0, "disabled": 0, "company": "C", "warehouse_type": "Transit"},
+                           {"name": "ST", "is_group": 0, "disabled": 0, "company": "C", "warehouse_type": None}]
+    _run(erp)
+    assert [(b["warehouse"], b["actual_qty"]) for b in erp.db["Bin"]] == [("ST", 65.0)]  # whole total in the one warehouse
+
+
+def test_a_mandatory_field_error_does_not_abort_later_steps():
+    erp = _base()
+    erp.fail_on = {"Employee": "MandatoryError: Date of Birth is required", "Item": "MandatoryError: x"}
+    rc, out = _run(erp)
+    assert rc == 1
+    assert any("[ERROR]" in l and "Date of Birth is required" in l for l in out), "exact ERPNext error is printed"
+    assert len(erp.db["User"]) == 4 and erp.perms, "steps before and after the failure still ran"
+    assert any("SKIPPED" in l and "Salary Structure Assignment" in l for l in out)
+    assert any(l.startswith("SUMMARY: 2 error(s)") for l in out)
+    erp.fail_on = {}
+    rc2, _ = _run(erp)  # next run fills the gaps and creates no duplicate users
+    assert rc2 == 0 and len(erp.db["User"]) == 4

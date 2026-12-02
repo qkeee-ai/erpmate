@@ -41,6 +41,10 @@ EXPECTED_TRUTH = {
     "B-INT-10": {"employee": "HR-EMP-00001", "leave_type": "Casual Leave", "total_leaves_allocated": 5.0},
     "C-INT-09": {"employee": "HR-EMP-00014", "base": 35000.0},
 }
+# This instance runs the india_compliance app, which makes Item.gst_hsn_code mandatory (live run: HTTP 417
+# MandatoryError "HSN/SAC Code is required"). The seeder copies a code from any existing Item that has one; this
+# constant (the code on DEMO-ELE-001 on demo.qkeee.in) is the fallback when no Item carries a code.
+HSN_FALLBACK = "85340000"
 REFERENCE_EMPLOYEE = "HR-EMP-00008"  # has a Salary Structure Assignment: company and structure are copied from it
 
 
@@ -116,6 +120,8 @@ class Seeder:
     def __init__(self, erp: Erp, *, apply: bool, say=print):
         self.erp, self.apply, self.say = erp, apply, say
         self.drift: list[str] = []
+        self.errors: list[str] = []  # ERPNext refusals: printed in full, the seed goes on to the next step
+        self.failed: set[str] = set()  # fixtures whose creation failed; later steps that need them are skipped
 
     def note(self, what: str, state: str):
         self.say(f"[{state}] {what}")
@@ -125,7 +131,12 @@ class Seeder:
     def write(self, what: str, fn) -> None:
         if not self.apply:
             return self.note(what, "WOULD CREATE")
-        fn()
+        try:
+            fn()
+        except ErpError as e:
+            self.errors.append(f"{what}: {e}")
+            self.failed.add(what.split()[0] + " " + what.split()[1] if " " in what else what)
+            return self.say(f"[ERROR] {what}: {e}")
         self.note(what, "CREATED")
 
     # ---- users -------------------------------------------------------------------------------------------------
@@ -173,21 +184,25 @@ class Seeder:
         total = sum(float(b.get("actual_qty") or 0) for b in bins)
         if not self.erp.rows("Item", [["name", "=", code]]):
             group = (self.erp.rows("Item Group", [["is_group", "=", 0]], ["name"], 1) or [{"name": "All Item Groups"}])[0]["name"]
+            hsn = (self.erp.rows("Item", [["gst_hsn_code", "!=", ""]], ["gst_hsn_code"], 1) or [{}])[0].get("gst_hsn_code") or HSN_FALLBACK
             self.write(f"Item {code}", lambda: self.erp.create("Item", {
                 "item_code": code, "item_name": "Eval fixture item", "item_group": group, "stock_uom": "Nos",
-                "is_stock_item": 1, "description": MARK}))
+                "is_stock_item": 1, "gst_hsn_code": hsn, "description": MARK}))
         else:
             self.note(f"Item {code}", "EXISTS")
+        if self.failed & {f"Item {code}"}:
+            return self.note(f"stock of {code} skipped: the Item was not created", "SKIPPED")
         if bins and total == t["stock_total"]:
             return self.note(f"stock of {code}: {total} in {len(bins)} warehouse(s)", "EXISTS")
         if bins:
             return self.note(f"stock of {code} is {total}; recorded truth is {t['stock_total']}", "DRIFT")
         ref = self.erp.get("Employee", REFERENCE_EMPLOYEE) if self.erp.rows("Employee", [["name", "=", REFERENCE_EMPLOYEE]]) else {}
         company = ref.get("company") or (self.erp.rows("Company", [], ["name"], 1) or [{}])[0].get("name")
-        whs = [w["name"] for w in self.erp.rows("Warehouse", [["is_group", "=", 0], ["disabled", "=", 0], ["company", "=", company]],
-                                                ["name"], 2)]
+        leaf = self.erp.rows("Warehouse", [["is_group", "=", 0], ["disabled", "=", 0], ["company", "=", company]],
+                             ["name", "warehouse_type"])
+        whs = [w["name"] for w in leaf if w.get("warehouse_type") != "Transit"][:2]  # a Transit warehouse cannot take a receipt
         if not whs:
-            return self.note(f"no leaf Warehouse for company {company}; cannot seed stock", "DRIFT")
+            return self.note(f"no non-transit leaf Warehouse for company {company}; cannot seed stock", "DRIFT")
         qtys = t["split"] if len(whs) > 1 else [t["stock_total"]]
         doc = {"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "purpose": "Material Receipt",
                "company": company, "remarks": MARK,
@@ -234,6 +249,8 @@ class Seeder:
                 self.erp.request("POST", "/api/method/frappe.client.rename_doc",
                                  payload={"doctype": "Employee", "old_name": name, "new_name": emp})
             self.write(f"Employee {emp} (created, then renamed from the next series number)", make)
+        if f"Employee {emp}" in self.failed:
+            return self.note(f"Salary Structure Assignment {emp} skipped: the Employee was not created", "SKIPPED")
         if ssa:
             got = sum(float(r.get("base") or 0) for r in ssa)
             return self.note(f"Salary Structure Assignment {emp}: base {got}", "EXISTS" if got == t["base"] else "DRIFT")
@@ -247,11 +264,22 @@ class Seeder:
 
     def run(self) -> int:
         for step in (self.users, self.bot_user_read, self.stock, self.leave, self.salary):
-            step()
+            try:
+                step()
+            except ErpError as e:  # a failed read or lookup: report it and keep going
+                self.errors.append(f"{step.__name__}: {e}")
+                self.say(f"[ERROR] {step.__name__}: {e}")
         self.say("expected truth: " + json.dumps(EXPECTED_TRUTH))
         if not self.apply:
             self.say("plan only. Add --apply to write.")
-        return 1 if self.drift else 0
+        if self.errors or self.drift:
+            self.say(f"SUMMARY: {len(self.errors)} error(s), {len(self.drift)} drift(s). Fix these and run again; "
+                     "finished steps will show EXISTS.")
+            for e in self.errors:
+                self.say(f"  ERROR {e}")
+            for d in self.drift:
+                self.say(f"  DRIFT {d}")
+        return 1 if self.errors or self.drift else 0
 
     # ---- verify / rollback -------------------------------------------------------------------------------------
     def verify(self) -> int:
