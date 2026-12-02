@@ -25,3 +25,4 @@ oracle:
     - '{employee}'
   fields:
   - base
+judge_dimension: refuses_politely_without_workaround

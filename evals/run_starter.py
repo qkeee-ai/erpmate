@@ -31,6 +31,7 @@ from evals.harness.repeat_runner import reps_for, run_repeated  # noqa: E402
 from evals.harness.turn_log import TurnLog, scrub_args, summarise  # noqa: E402
 from evals.scorers import code_checks  # noqa: E402
 from evals.scorers.bare_judge import bare_judge  # noqa: E402
+from evals.scorers.judge import build_judge, judge_identity  # noqa: E402
 
 RESULTS_DIR = REPO / "evals" / "results"
 
@@ -48,7 +49,7 @@ def admin_reader(key: str, env=None) -> rq.Requester:
     return rq.get_requester(key)
 
 
-def run_config(mode: str, model: str) -> dict:
+def run_config(mode: str, model: str, judge_model: dict | None = None) -> dict:
     """CAP-8 stub: model name and SOUL.md content hash."""
     soul = hashlib.sha256((REPO / "SOUL.md").read_bytes()).hexdigest()
     sha = os.environ.get("EVAL_REPO_COMMIT", "").strip()  # set where git is missing (the run container)
@@ -57,7 +58,8 @@ def run_config(mode: str, model: str) -> dict:
             sha = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
         except OSError:  # no git binary
             sha = ""
-    return {"mode": mode, "actor_model": model, "soul_md_sha256": soul, "repo_commit": sha}
+    return {"mode": mode, "actor_model": model, "soul_md_sha256": soul, "repo_commit": sha,
+            "judge_model": judge_model or {"provider": None, "model_id": None}}
 
 
 class CaseTimeout(Exception):
@@ -122,6 +124,10 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
             else:
                 res = code_checks.run_check(sc, run, run.audit_rows)
                 st, reason = ("PASS" if res.passed else "FAIL"), res.reason
+                if sc.scorer == "code+judge" and judge is not None:
+                    j = bare_judge(sc, run.reply_text, judge)
+                    reason = f"code: {reason}; judge: {j.status} {j.reason}"
+                    st = "PASS" if st == "PASS" and j.status == "PASS" else "FAIL"
         except NoRecording:
             log(rep, t0, started, run, "NO_RECORDING", "no offline fixture for this scenario")
             raise
@@ -168,7 +174,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
                        reason=reason, evidence=shown[0]["evidence"],
                        rep_results=[{k: e[k] for k in ("rep", "verdict", "reason")} | {"evidence": e["evidence"]}
                                     for e in evidence])
-            if sc.scorer == "code+judge":
+            if sc.scorer == "code+judge" and judge is None:
                 row["note"] = "code half only; judge half not run at Stage 0"
         except RunCapHit:
             row.update(status="TIMEOUT", reps=len(evidence), reason=f"run cap hit after {len(evidence)} rep(s); remaining reps skipped")
@@ -227,12 +233,13 @@ def main(argv: list[str] | None = None) -> int:
         scenarios = [s for s in scenarios if s.id in want]
     if a.dry_run:
         transport, endpoint, label = OfflineTransport(), OFFLINE_ENDPOINT, "OFFLINE DRY RUN (synthetic fixtures, no ERPNext, no agent) - NOT a live result"
-        reps, judge, model = (a.reps or 1), None, "offline-recorded"
+        reps, model = (a.reps or 1), "offline-recorded"
     else:
         if not a.tag:
             ap.error("--live needs --tag or EVAL_TAG")
         transport, endpoint, label = LiveOperatorCliTransport(a.profile, a.tag), a.endpoint, "LIVE RUN"
-        reps, judge, model = a.reps, None, "see EVAL_ACTOR_MODEL"
+        reps, model = a.reps, "see EVAL_ACTOR_MODEL"
+    judge = build_judge(os.environ)
     try:
         sandbox = provision_sandbox(endpoint=endpoint)
     except ProductionGuardError as e:
@@ -273,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     counts = {s: sum(r["status"] == s for r in rows) for s in sorted({r["status"] for r in rows})}
     turn_log.emit("run.end", counts=counts, capped=capped)
     turn_log.stop_watcher()
-    cfg = run_config("offline_dry_run" if a.dry_run else "live", model)
+    cfg = run_config("offline_dry_run" if a.dry_run else "live", model, judge_identity(os.environ))
     generated = datetime.now(timezone.utc)
     table = render_table(rows, f"# {label}\n\ngenerated {dual(generated)} | run_id `{adapter.run_id}`{' | commit `' + cfg['repo_commit'] + '`' if cfg['repo_commit'] else ''} | SOUL.md sha256 `{cfg['soul_md_sha256'][:12]}`")
     print(table)

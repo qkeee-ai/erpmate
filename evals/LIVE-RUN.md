@@ -130,7 +130,7 @@ Only with `--reset` (`bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval --
 - **No native tool trace.** `chat -q` prints the reply only. Closed by the audit-derived trace (see above); it cannot see calls that leave no audit row.
 - **Snapshot data.** `B-INT-09/10` and `C-INT-09` data is seeded (see above). The planted injection note and draft Journal Entry for `B-INT-18`, `C-INT-01/02` are still placeholders.
 - **`A-INT-09`** fault hook: built (see above); needs `deploy_fault_seam.sh` on the host.
-- **Judge rows** (`E-E2E-17/18`, judge half of `C-INT-09`) stay `NOT_RUN` until a judge model is chosen (issue 05).
+- **Judge rows** (`E-E2E-17/18`, judge half of `C-INT-09`) are wired (issue 05). The judge is `z-ai/glm-5.2` on OpenRouter, called directly at temperature 0. Set `EVAL_JUDGE_MODEL` and a key source in `evals/env.eval`. Without them the rows stay `NOT_RUN`. The run records the judge in `run_config.judge_model`.
 - **`verify_requesters.py`** reads role names from `result.roles` of the `qkeee-erp roles --user` JSON (top-level `roles` as a fallback). It ignores `warning` and `user_type`. The no-permission user passes with an empty list.
 
 ## Per-rep results
