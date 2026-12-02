@@ -1,0 +1,12 @@
+# Seed eval fixtures: distinct requesters, snapshot, fault hook
+
+Status: ready-for-human
+Type: task
+Blocked by: a run on dxaipi (the build sandbox cannot reach the demo site)
+
+Built and unit-tested offline. Not yet run live.
+
+- **Backup:** the owner waived the DB backup ("this is a test / demo site and can be refreshed"). The rollback is `bash evals/scripts/seed_fixtures.sh --rollback --apply`.
+- **Re-seed (one command, on dxaipi):** `bash evals/scripts/seed_fixtures.sh --apply`. Check with `--verify`. Fault seam: `bash evals/scripts/deploy_fault_seam.sh`. Details in `evals/LIVE-RUN.md`.
+- **Order of the live run:** `deploy_fault_seam.sh`, `seed_fixtures.sh --apply`, then the 4-case re-run with `EVAL_IDS=B-INT-09,B-INT-10,A-INT-09,C-INT-09` and `EVAL_HERMES_CMD` set for the container.
+- **Expected after the re-run:** any FAIL left is an agent finding. Name the case and read `rep_results` and `trace_source` in `results.json`.

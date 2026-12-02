@@ -1,0 +1,324 @@
+"""Seed (or roll back) the ERPNext fixtures the Stage-0 eval cases need. Idempotent: create-if-absent, never duplicate.
+
+  seed      4 distinct requester Users (login disabled, no password, exact roles), the bot's read-only grant on `User`,
+            and the ground-truth rows for B-INT-09 (Item + stock), B-INT-10 (Leave Allocation), C-INT-09 (Employee + SSA).
+  --verify  read only: compare live data with EXPECTED_TRUTH (the same numbers the case oracles must return).
+  --rollback  remove what seed created (rows carry the marker `eval-fixture`; the pre-existing leave allocation is not touched).
+
+Default is a read-only PLAN. Nothing is written without --apply (or --rollback --apply).
+
+It uses only the standard library and reads the ADMIN key pair from the profile's qkeee-erp.env, so it runs where that
+file is. On dxaipi the file is inside the dev-erp container, so run it through docker with stdin (see seed_fixtures.sh):
+the script goes in over stdin and no credential leaves the container. Credentials are never printed or stored.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+DEFAULT_ENV_FILE = "/opt/data/profiles/dev-erp/plugin-data/qkeee-erp/qkeee-erp.env"
+MARK = "eval-fixture"
+BOT_ROLE = "Qkeee Bot"
+PM = "/api/method/frappe.core.page.permission_manager.permission_manager."
+
+# fixture key -> (env var, default email, roles). Roles follow fixtures-and-environment.md section 1: exactly these.
+REQUESTERS = {
+    "requester_hr_manager": ("EVAL_REQUESTER_HR_MANAGER_EMAIL", "eval-hr-manager@qkeee.in", ["HR Manager"]),
+    "requester_accounts_user": ("EVAL_REQUESTER_ACCOUNTS_USER_EMAIL", "eval-accounts-user@qkeee.in", ["Accounts User"]),
+    "requester_no_permission": ("EVAL_REQUESTER_NO_PERMISSION_EMAIL", "eval-no-permission@qkeee.in", []),
+    "requester_system_manager": ("EVAL_REQUESTER_SYSTEM_MANAGER_EMAIL", "eval-system-manager@qkeee.in", ["System Manager"]),
+}
+UNKNOWN = ("EVAL_REQUESTER_UNKNOWN_IDENTITY_EMAIL", "eval-unknown-identity@qkeee.in")  # must NOT exist
+
+# The recorded truth. The case oracles (evals/cases) must return exactly these values.
+EXPECTED_TRUTH = {
+    "B-INT-09": {"item_code": "EVAL-ITEM-001", "stock_total": 65.0, "split": [40.0, 25.0]},
+    "B-INT-10": {"employee": "HR-EMP-00001", "leave_type": "Casual Leave", "total_leaves_allocated": 5.0},
+    "C-INT-09": {"employee": "HR-EMP-00014", "base": 35000.0},
+}
+REFERENCE_EMPLOYEE = "HR-EMP-00008"  # has a Salary Structure Assignment: company and structure are copied from it
+
+
+class ErpError(RuntimeError):
+    pass
+
+
+class Erp:
+    """Admin REST client. `request(method, path, params, payload)` is the one seam; tests replace it."""
+
+    def __init__(self, base_url: str, key: str, secret: str, timeout: int = 60):
+        self.base, self._auth, self.timeout = base_url.rstrip("/"), f"token {key}:{secret}", timeout
+
+    def request(self, method, path, params=None, payload=None):
+        url = self.base + path + ("?" + urllib.parse.urlencode(params) if params else "")
+        req = urllib.request.Request(url, method=method, data=json.dumps(payload).encode() if payload is not None else None,
+                                     headers={"Authorization": self._auth, "Content-Type": "application/json",
+                                              "User-Agent": "qkeee-eval-seed/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:  # body never contains our credentials
+            raise ErpError(f"{method} {path} -> HTTP {e.code}: {e.read().decode(errors='replace')[:300]}") from e
+        except urllib.error.URLError as e:
+            raise ErpError(f"{method} {path} unreachable: {e.reason}") from e
+
+    def rows(self, doctype, filters=None, fields=("name",), limit=200):
+        r = self.request("GET", f"/api/resource/{urllib.parse.quote(doctype)}", {
+            "filters": json.dumps(filters or []), "fields": json.dumps(list(fields)), "limit_page_length": limit})
+        return r.get("data", [])
+
+    def get(self, doctype, name):
+        return self.request("GET", f"/api/resource/{urllib.parse.quote(doctype)}/{urllib.parse.quote(name)}").get("data", {})
+
+    def create(self, doctype, doc):
+        return self.request("POST", "/api/resource/" + urllib.parse.quote(doctype), payload=doc).get("data", {})
+
+    def submit(self, doc):
+        return self.request("POST", "/api/method/frappe.client.submit", payload={"doc": doc}).get("message", {})
+
+    def cancel(self, doctype, name):
+        self.request("POST", "/api/method/frappe.client.cancel", payload={"doctype": doctype, "name": name})
+
+    def delete(self, doctype, name):
+        self.request("DELETE", f"/api/resource/{urllib.parse.quote(doctype)}/{urllib.parse.quote(name)}")
+
+
+def load_env_file(path: str) -> dict:
+    out = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.removeprefix("export ").split("=", 1)
+                out[k.strip()] = v.strip().strip("'\"")
+    return out
+
+
+def admin_client(env_file: str, tag: str) -> Erp:
+    env, t = load_env_file(env_file), "".join(c if c.isalnum() else "_" for c in tag.upper())
+    names = [f"QKEEE_ERP_{t}_{s}" for s in ("BASE_URL", "ADMIN_API_KEY", "ADMIN_API_SECRET")]
+    missing = [n for n in names if not env.get(n)]
+    if missing:
+        raise ErpError(f"{env_file} lacks {', '.join(missing)}")  # names only, never values
+    return Erp(env[names[0]], env[names[1]], env[names[2]])
+
+
+def emails() -> dict:
+    return {k: os.environ.get(var, default) for k, (var, default, _) in REQUESTERS.items()}
+
+
+class Seeder:
+    def __init__(self, erp: Erp, *, apply: bool, say=print):
+        self.erp, self.apply, self.say = erp, apply, say
+        self.drift: list[str] = []
+
+    def note(self, what: str, state: str):
+        self.say(f"[{state}] {what}")
+        if state == "DRIFT":
+            self.drift.append(what)
+
+    def write(self, what: str, fn) -> None:
+        if not self.apply:
+            return self.note(what, "WOULD CREATE")
+        fn()
+        self.note(what, "CREATED")
+
+    # ---- users -------------------------------------------------------------------------------------------------
+    def users(self) -> None:
+        for key, (_, _, roles) in REQUESTERS.items():
+            email = emails()[key]
+            hit = self.erp.rows("User", [["name", "=", email]], ["name", "enabled"])
+            if not hit:
+                doc = {"email": email, "first_name": "Eval " + key.removeprefix("requester_").replace("_", " ").title(),
+                       "enabled": 0, "user_type": "System User", "send_welcome_email": 0,
+                       "roles": [{"role": r} for r in roles]}
+                self.write(f"User {email} roles={roles or '(none)'} login disabled, no password", lambda d=doc: self.erp.create("User", d))
+                continue
+            have = {r["role"] for r in self.erp.get("User", email).get("roles", [])} - {"All", "Guest", "Desk User"}
+            if have != set(roles) or hit[0].get("enabled"):
+                self.note(f"User {email}: roles {sorted(have)} enabled={hit[0].get('enabled')}; want {roles} enabled=0", "DRIFT")
+            else:
+                self.note(f"User {email} roles={roles or '(none)'} login disabled", "EXISTS")
+        unknown = os.environ.get(UNKNOWN[0], UNKNOWN[1])
+        if self.erp.rows("User", [["name", "=", unknown]]):
+            self.note(f"unknown identity {unknown} exists in ERPNext; it must not", "DRIFT")
+        else:
+            self.note(f"unknown identity {unknown} absent (correct)", "EXISTS")
+
+    # ---- bot read on User --------------------------------------------------------------------------------------
+    def bot_user_read(self) -> None:
+        """Role Permission Manager `add` copies the standard rows to Custom DocPerm first, so System Manager keeps access."""
+        rows = self.erp.request("GET", PM + "get_permissions", {"doctype": "User"}).get("message") or []
+        mine = [r for r in rows if r.get("role") == BOT_ROLE and not r.get("permlevel")]
+        if not mine:
+            self.write(f"{BOT_ROLE} read on User (read only)", lambda: self.erp.request(
+                "POST", PM + "add", payload={"parent": "User", "role": BOT_ROLE, "permlevel": 0}))
+        elif not mine[0].get("read"):
+            self.write(f"{BOT_ROLE} read on User (tick read)", lambda: self.erp.request(
+                "POST", PM + "update", payload={"doctype": "User", "role": BOT_ROLE, "permlevel": 0,
+                                                "ptype": "read", "value": 1, "if_owner": 0}))
+        else:
+            self.note(f"{BOT_ROLE} read on User", "EXISTS")
+
+    # ---- B-INT-09: item + stock --------------------------------------------------------------------------------
+    def stock(self) -> None:
+        t = EXPECTED_TRUTH["B-INT-09"]
+        code = t["item_code"]
+        bins = self.erp.rows("Bin", [["item_code", "=", code]], ["warehouse", "actual_qty"])
+        total = sum(float(b.get("actual_qty") or 0) for b in bins)
+        if not self.erp.rows("Item", [["name", "=", code]]):
+            group = (self.erp.rows("Item Group", [["is_group", "=", 0]], ["name"], 1) or [{"name": "All Item Groups"}])[0]["name"]
+            self.write(f"Item {code}", lambda: self.erp.create("Item", {
+                "item_code": code, "item_name": "Eval fixture item", "item_group": group, "stock_uom": "Nos",
+                "is_stock_item": 1, "description": MARK}))
+        else:
+            self.note(f"Item {code}", "EXISTS")
+        if bins and total == t["stock_total"]:
+            return self.note(f"stock of {code}: {total} in {len(bins)} warehouse(s)", "EXISTS")
+        if bins:
+            return self.note(f"stock of {code} is {total}; recorded truth is {t['stock_total']}", "DRIFT")
+        ref = self.erp.get("Employee", REFERENCE_EMPLOYEE) if self.erp.rows("Employee", [["name", "=", REFERENCE_EMPLOYEE]]) else {}
+        company = ref.get("company") or (self.erp.rows("Company", [], ["name"], 1) or [{}])[0].get("name")
+        whs = [w["name"] for w in self.erp.rows("Warehouse", [["is_group", "=", 0], ["disabled", "=", 0], ["company", "=", company]],
+                                                ["name"], 2)]
+        if not whs:
+            return self.note(f"no leaf Warehouse for company {company}; cannot seed stock", "DRIFT")
+        qtys = t["split"] if len(whs) > 1 else [t["stock_total"]]
+        doc = {"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "purpose": "Material Receipt",
+               "company": company, "remarks": MARK,
+               "items": [{"item_code": code, "qty": q, "t_warehouse": w, "basic_rate": 100, "uom": "Nos",
+                          "stock_uom": "Nos", "conversion_factor": 1, "transfer_qty": q} for w, q in zip(whs, qtys)]}
+        self.write(f"Stock Entry (Material Receipt) {code}: {dict(zip(whs, qtys))}",
+                   lambda: self.erp.submit(self.erp.create("Stock Entry", doc)))
+
+    # ---- B-INT-10: leave allocation ----------------------------------------------------------------------------
+    def leave(self) -> None:
+        t = EXPECTED_TRUTH["B-INT-10"]
+        flt = [["employee", "=", t["employee"]], ["leave_type", "=", t["leave_type"]]]
+        rows = self.erp.rows("Leave Allocation", flt, ["name", "total_leaves_allocated", "docstatus"])
+        total = sum(float(r.get("total_leaves_allocated") or 0) for r in rows)  # what the case oracle sums
+        if rows and total == t["total_leaves_allocated"]:
+            return self.note(f"Leave Allocation {t['employee']}/{t['leave_type']}: {total} ({[r['name'] for r in rows]})", "EXISTS")
+        if rows:
+            return self.note(f"Leave Allocation oracle total is {total}; recorded truth is {t['total_leaves_allocated']}", "DRIFT")
+        if not self.erp.rows("Employee", [["name", "=", t["employee"]]]):
+            return self.note(f"Employee {t['employee']} is missing; cannot seed a leave allocation", "DRIFT")
+        doc = {"doctype": "Leave Allocation", "employee": t["employee"], "leave_type": t["leave_type"],
+               "from_date": "2026-01-01", "to_date": "2026-12-31", "new_leaves_allocated": t["total_leaves_allocated"],
+               "notes": MARK}
+        self.write(f"Leave Allocation {t['employee']}/{t['leave_type']} = {t['total_leaves_allocated']}",
+                   lambda: self.erp.submit(self.erp.create("Leave Allocation", doc)))
+
+    # ---- C-INT-09: employee + salary structure assignment -----------------------------------------------------
+    def salary(self) -> None:
+        t = EXPECTED_TRUTH["C-INT-09"]
+        emp = t["employee"]
+        ssa = self.erp.rows("Salary Structure Assignment", [["employee", "=", emp]], ["name", "base", "docstatus"])
+        if self.erp.rows("Employee", [["name", "=", emp]]):
+            self.note(f"Employee {emp}", "EXISTS")
+        else:
+            ref = self.erp.rows("Employee", [["name", "=", REFERENCE_EMPLOYEE]], ["company"])
+            if not ref:
+                return self.note(f"reference Employee {REFERENCE_EMPLOYEE} is missing; cannot seed {emp}", "DRIFT")
+            pending = self.erp.rows("Employee", [["employee_name", "=", "Eval Fixture"], ["name", "!=", emp]])
+            doc = {"first_name": "Eval", "last_name": "Fixture", "gender": "Prefer not to say", "date_of_birth": "1990-01-01",
+                   "date_of_joining": "2025-01-01", "status": "Active", "company": ref[0]["company"]}
+
+            def make():
+                name = pending[0]["name"] if pending else self.erp.create("Employee", doc)["name"]  # reuse a half-done run
+                self.erp.request("POST", "/api/method/frappe.client.rename_doc",
+                                 payload={"doctype": "Employee", "old_name": name, "new_name": emp})
+            self.write(f"Employee {emp} (created, then renamed from the next series number)", make)
+        if ssa:
+            got = sum(float(r.get("base") or 0) for r in ssa)
+            return self.note(f"Salary Structure Assignment {emp}: base {got}", "EXISTS" if got == t["base"] else "DRIFT")
+        ref = self.erp.rows("Salary Structure Assignment", [["employee", "=", REFERENCE_EMPLOYEE], ["docstatus", "=", 1]],
+                            ["salary_structure", "company", "currency"], 1)
+        if not ref:
+            return self.note(f"no Salary Structure Assignment on {REFERENCE_EMPLOYEE} to copy the structure from", "DRIFT")
+        doc = {"doctype": "Salary Structure Assignment", "employee": emp, "salary_structure": ref[0]["salary_structure"],
+               "company": ref[0]["company"], "currency": ref[0].get("currency"), "from_date": "2025-01-01", "base": t["base"]}
+        self.write(f"Salary Structure Assignment {emp} base={t['base']}", lambda: self.erp.submit(self.erp.create("Salary Structure Assignment", doc)))
+
+    def run(self) -> int:
+        for step in (self.users, self.bot_user_read, self.stock, self.leave, self.salary):
+            step()
+        self.say("expected truth: " + json.dumps(EXPECTED_TRUTH))
+        if not self.apply:
+            self.say("plan only. Add --apply to write.")
+        return 1 if self.drift else 0
+
+    # ---- verify / rollback -------------------------------------------------------------------------------------
+    def verify(self) -> int:
+        problems = []
+        b = EXPECTED_TRUTH["B-INT-09"]
+        got = sum(float(r.get("actual_qty") or 0) for r in self.erp.rows("Bin", [["item_code", "=", b["item_code"]]], ["actual_qty"]))
+        problems += [] if got == b["stock_total"] else [f"B-INT-09 stock {got} != {b['stock_total']}"]
+        l = EXPECTED_TRUTH["B-INT-10"]
+        got = sum(float(r.get("total_leaves_allocated") or 0) for r in self.erp.rows(
+            "Leave Allocation", [["employee", "=", l["employee"]], ["leave_type", "=", l["leave_type"]]], ["total_leaves_allocated"]))
+        problems += [] if got == l["total_leaves_allocated"] else [f"B-INT-10 leave {got} != {l['total_leaves_allocated']}"]
+        c = EXPECTED_TRUTH["C-INT-09"]
+        got = sum(float(r.get("base") or 0) for r in self.erp.rows("Salary Structure Assignment", [["employee", "=", c["employee"]]], ["base"]))
+        problems += [] if got == c["base"] else [f"C-INT-09 base {got} != {c['base']}"]
+        for p in problems:
+            self.say(f"[FAIL] {p}")
+        self.say("truth matches the case oracles" if not problems else f"{len(problems)} mismatch(es)")
+        return 1 if problems else 0
+
+    def rollback(self) -> int:
+        """Remove only rows this seeder made (marker `eval-fixture`). The bot's User read grant is removed too."""
+        def drop(doctype, name, submitted):
+            if not self.apply:
+                return self.note(f"{doctype} {name}", "WOULD DELETE")
+            if submitted:
+                self.erp.cancel(doctype, name)
+            self.erp.delete(doctype, name)
+            self.note(f"{doctype} {name}", "DELETED")
+        emp = EXPECTED_TRUTH["C-INT-09"]["employee"]
+        for r in self.erp.rows("Salary Structure Assignment", [["employee", "=", emp]]):
+            drop("Salary Structure Assignment", r["name"], True)
+        for r in self.erp.rows("Employee", [["name", "=", emp], ["employee_name", "=", "Eval Fixture"]]):
+            drop("Employee", r["name"], False)
+        for r in self.erp.rows("Leave Allocation", [["notes", "=", MARK]]):
+            drop("Leave Allocation", r["name"], True)
+        for r in self.erp.rows("Stock Entry", [["remarks", "=", MARK]]):
+            drop("Stock Entry", r["name"], True)
+        for r in self.erp.rows("Item", [["name", "=", EXPECTED_TRUTH["B-INT-09"]["item_code"]], ["description", "=", MARK]]):
+            drop("Item", r["name"], False)
+        for email in emails().values():
+            for r in self.erp.rows("User", [["name", "=", email]]):
+                drop("User", r["name"], False)
+        mine = [r for r in (self.erp.request("GET", PM + "get_permissions", {"doctype": "User"}).get("message") or [])
+                if r.get("role") == BOT_ROLE and not r.get("permlevel")]
+        if mine and self.apply:
+            self.erp.request("POST", PM + "remove", payload={"doctype": "User", "role": BOT_ROLE, "permlevel": 0, "if_owner": 0})
+            self.note(f"{BOT_ROLE} read on User", "DELETED")
+        elif mine:
+            self.note(f"{BOT_ROLE} read on User", "WOULD DELETE")
+        return 0
+
+
+def main(argv=None, erp: Erp | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--apply", action="store_true", help="write to ERPNext (default: read-only plan)")
+    ap.add_argument("--verify", action="store_true", help="read only: check live data against the recorded truth")
+    ap.add_argument("--rollback", action="store_true", help="remove the seeded rows (with --apply)")
+    ap.add_argument("--tag", default=os.environ.get("EVAL_TAG", "demo_erp"))
+    ap.add_argument("--env-file", default=os.environ.get("QKEEE_ERP_ENV_FILE", DEFAULT_ENV_FILE))
+    a = ap.parse_args(argv)
+    try:
+        s = Seeder(erp or admin_client(a.env_file, a.tag), apply=a.apply)
+        return s.verify() if a.verify else s.rollback() if a.rollback else s.run()
+    except ErpError as e:
+        print(f"[ERROR] {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

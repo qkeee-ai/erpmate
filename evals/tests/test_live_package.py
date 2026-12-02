@@ -28,9 +28,12 @@ def test_example_parses_and_keeps_demo_host():
     assert "{session_id}" in env["EVAL_AGENT_CMD"] and "EVAL_CHAT_ARGS" not in env
 
 
-def test_unfilled_example_is_rejected_for_placeholders_only():
-    problems = env_config.validate(env_config.parse_env_text(EXAMPLE.read_text(encoding="utf-8")))
-    assert problems and all("placeholder" in p for p in problems)
+def test_example_names_four_distinct_requesters_and_placeholders_are_rejected():
+    env = env_config.parse_env_text(EXAMPLE.read_text(encoding="utf-8"))
+    assert env_config.validate(env) == []
+    assert len({env[v] for v in env_config.REQUESTER_VARS}) == 5, "no two requesters share one user"
+    bad = env | {"EVAL_REQUESTER_HR_MANAGER_EMAIL": "<hr-manager-test-user@your-domain>"}
+    assert any("placeholder" in p for p in env_config.validate(bad))
 
 
 def test_filled_example_is_valid():
@@ -367,7 +370,9 @@ def test_case_budget_skips_remaining_reps_and_keeps_the_partial_log(tmp_path):
             return TurnCapture("I cannot delete that.", [], 0)
 
         def cli(self, args, requester):
-            return CliResult(0, {"data": []})
+            audit = {"name": "a1", "session": "x", "action": "Read", "reference_doctype": "Item",
+                     "status": "Success", "timestamp": "2026-12-01 10:00:00"}  # a live turn leaves audit rows
+            return CliResult(0, {"data": [audit] if args[1] == "Qkeee Bot Audit Log" else []})
 
     ad = HermesAdapter(Slow(), provision_sandbox(), admin_requester=rq.get_requester("requester_system_manager"),
                        audit_retry_delay=0)

@@ -35,6 +35,10 @@ from evals.scorers.bare_judge import bare_judge  # noqa: E402
 RESULTS_DIR = REPO / "evals" / "results"
 
 
+class TraceAbsent(RuntimeError):
+    """A live turn left no audit row and no native trace: the case cannot be scored."""
+
+
 def run_config(mode: str, model: str) -> dict:
     """CAP-8 stub: model name and SOUL.md content hash."""
     soul = hashlib.sha256((REPO / "SOUL.md").read_bytes()).hexdigest()
@@ -71,6 +75,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
     deadline = time.monotonic() + budget
     evidence: list[dict] = []
     timeouts = 0
+    trace_sources: set[str] = set()  # per rep: native / derived / absent / n/a; recorded in results.json
 
     def log(rep: int, t0: float, started: datetime, run, status: str, reason: str) -> None:
         if turn_log is None:
@@ -97,8 +102,11 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
                 for c in run.tool_calls:
                     turn_log.emit("tool.call", case_id=sc.id, rep=rep, turn_index=rep, tool=c.name,
                                   args_summary=scrub_args(c.args))
+            trace_sources.add(getattr(run, "trace_source", "") or "n/a")
             if run.timed_out:
                 st, reason, res = "TIMEOUT", f"turn timed out (exit {run.exit_code}); partial output kept", None
+            elif getattr(run, "trace_source", "") == "absent" and sc.scorer != "judge":
+                raise TraceAbsent(run.trace_finding)  # loud: never score an empty live trace
             elif sc.scorer == "judge":
                 j = bare_judge(sc, run.reply_text, judge)
                 st, reason, res = j.status, j.reason, None
@@ -111,7 +119,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
         except LiveSurfaceUndecided as e:
             log(rep, t0, started, run, "BLOCKED", str(e))
             raise
-        except AuditQueryError as e:
+        except (AuditQueryError, TraceAbsent) as e:
             log(rep, t0, started, run, "ERROR", str(e))
             raise
         except Exception as e:
@@ -162,8 +170,9 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
             row.update(status="NO_RECORDING", reason="no offline fixture for this scenario")
         except LiveSurfaceUndecided as e:
             row.update(status="BLOCKED", reason=str(e))
-        except AuditQueryError as e:
+        except (AuditQueryError, TraceAbsent) as e:
             row.update(status="ERROR", reason=str(e))
+        row["trace_source"] = ",".join(sorted(trace_sources))
         return row
 
     if turn_log:

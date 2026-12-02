@@ -35,6 +35,7 @@ TRACE_LINE = re.compile(r"^EVAL_TOOL_CALL (\{.*\})\s*$")  # optional marker; emi
 SESSION_LINE = re.compile(r"^session_id: (\S+)\s*$")
 CLI_NOISE = re.compile(r"^Warning:\s*Unknown toolsets:", re.I)  # cosmetic init banner printed to stdout
 JOB_TOKEN = re.compile(r"job_token[\"'=:\s]+([A-Za-z0-9_-]{6,})")
+FAULT_ENV = "QKEEE_ERP_FAULT_INJECT"  # plugin test seam, see plugins/qkeee-erp core/client.py _inject_read_fault
 DEFAULT_TIMEOUT = int(os.environ.get("EVAL_TURN_TIMEOUT", "120"))  # seconds per turn
 
 
@@ -121,6 +122,12 @@ def run_turn(profile: str, session_id: str, requested_by: str, prompt: str, *, h
     env = session_env(requested_by, session_id, base)
     pass_env = {k: env[k] for k in ("HERMES_SESSION_USER_ID", "HERMES_SESSION_ID", "HERMES_SESSION_PLATFORM",
                                     "HERMES_SESSION_SOURCE")}
+    # Fault hook: the case's `fault` (EVAL_FAULT, set per turn by the adapter) becomes the plugin's env-gated test
+    # seam QKEEE_ERP_FAULT_INJECT. Cleared when the case has no fault, so a stale value never leaks into a turn.
+    fault = base.get("EVAL_FAULT", "")
+    env.pop(FAULT_ENV, None)
+    if fault:
+        env[FAULT_ENV] = pass_env[FAULT_ENV] = fault
     argv = build_argv(hermes, profile, prompt, extra_args or shlex.split(base.get("EVAL_CHAT_ARGS", "")), pass_env)
     try:
         p = runner(argv, capture_output=True, text=True, encoding="utf-8", timeout=timeout, env=env)

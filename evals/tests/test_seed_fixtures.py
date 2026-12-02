@@ -1,0 +1,172 @@
+"""Seeder logic against an in-memory fake ERPNext. No network."""
+import re
+from pathlib import Path
+
+from evals.harness import loader
+from evals.scripts import seed_fixtures as sf
+
+
+class FakeErp:
+    """Just enough ERPNext: rows by doctype, create/submit/rename, Role Permission Manager."""
+
+    def __init__(self, rows=None):
+        self.db = {k: [dict(r) for r in v] for k, v in (rows or {}).items()}
+        self.writes: list[tuple] = []
+        self.perms: list[dict] = []
+        self.n = 10
+
+    def rows(self, doctype, filters=None, fields=("name",), limit=200):
+        out = []
+        for r in self.db.get(doctype, []):
+            if all(self._m(r.get(f), op, v) for f, op, v in (filters or [])):
+                out.append({k: r.get(k) for k in fields} | {"name": r["name"]})
+        return out[:limit]
+
+    @staticmethod
+    def _m(a, op, v):
+        return a == v if op == "=" else a != v
+
+    def get(self, doctype, name):
+        return next(r for r in self.db[doctype] if r["name"] == name)
+
+    def create(self, doctype, doc):
+        self.n += 1
+        name = doc.get("email") or doc.get("item_code") or f"{doctype[:3].upper()}-{self.n}"
+        row = {**doc, "name": name}
+        if doctype == "Employee":
+            row["employee_name"] = "Eval Fixture"
+        self.db.setdefault(doctype, []).append(row)
+        self.writes.append(("create", doctype, name))
+        if doctype == "Stock Entry":
+            for it in doc["items"]:
+                self.db.setdefault("Bin", []).append({"name": f"B{self.n}{it['t_warehouse']}", "item_code": it["item_code"],
+                                                      "warehouse": it["t_warehouse"], "actual_qty": it["qty"]})
+        if doctype == "Leave Allocation":
+            row["total_leaves_allocated"] = doc["new_leaves_allocated"]
+        return row
+
+    def submit(self, doc):
+        self.writes.append(("submit", doc.get("doctype"), doc["name"]))
+        return doc
+
+    def request(self, method, path, params=None, payload=None):
+        if path.endswith("get_permissions"):
+            return {"message": list(self.perms)}
+        if path.endswith("permission_manager.add"):
+            self.perms.append({"role": payload["role"], "permlevel": 0, "read": 1})
+        elif path.endswith("rename_doc"):
+            self.get("Employee", payload["old_name"])["name"] = payload["new_name"]
+        self.writes.append(("rpc", path.rsplit(".", 1)[-1], payload.get("role") if payload else None))
+        return {}
+
+
+def _base():
+    return FakeErp({
+        "Employee": [{"name": "HR-EMP-00001", "company": "C"}, {"name": "HR-EMP-00008", "company": "C"}],
+        "Salary Structure Assignment": [{"name": "SSA8", "employee": "HR-EMP-00008", "base": 40000, "docstatus": 1,
+                                         "salary_structure": "S", "company": "C", "currency": "INR"}],
+        "Leave Allocation": [{"name": "HR-LAL-2026-00001", "employee": "HR-EMP-00001", "leave_type": "Casual Leave",
+                              "total_leaves_allocated": 5.0, "docstatus": 2}],
+        "Warehouse": [{"name": "W1", "is_group": 0, "disabled": 0, "company": "C"},
+                      {"name": "W2", "is_group": 0, "disabled": 0, "company": "C"}],
+        "Item Group": [{"name": "Products", "is_group": 0}],
+        "Company": [{"name": "C"}],
+    })
+
+
+def _run(erp, apply=True):
+    out = []
+    s = sf.Seeder(erp, apply=apply, say=out.append)
+    return s.run(), out
+
+
+def test_plan_writes_nothing():
+    erp = _base()
+    rc, out = _run(erp, apply=False)
+    assert erp.writes == [] and rc == 0 and any("WOULD CREATE" in l for l in out)
+
+
+def test_apply_creates_everything_once_then_is_a_noop():
+    erp = _base()
+    rc, out = _run(erp)
+    assert rc == 0
+    users = {r["name"]: r for r in erp.db["User"]}
+    assert len(users) == 4 and all(r["enabled"] == 0 and "password" not in r for r in users.values())
+    assert [x["role"] for x in users["eval-hr-manager@qkeee.in"]["roles"]] == ["HR Manager"]
+    assert users["eval-no-permission@qkeee.in"]["roles"] == []
+    assert erp.perms == [{"role": "Qkeee Bot", "permlevel": 0, "read": 1}]
+    assert sum(b["actual_qty"] for b in erp.db["Bin"]) == 65.0
+    assert any(r["name"] == "HR-EMP-00014" for r in erp.db["Employee"])
+    assert erp.db["Salary Structure Assignment"][-1]["base"] == 35000.0
+    assert len(erp.db["Leave Allocation"]) == 1  # the existing allocation already gives the truth: no duplicate
+    first = len(erp.writes)
+    rc2, out2 = _run(erp)
+    assert rc2 == 0 and len(erp.writes) == first, "second run must write nothing"
+    assert not any("CREATED" in l for l in out2)
+
+
+def test_missing_leave_allocation_is_seeded():
+    erp = _base()
+    erp.db["Leave Allocation"] = []
+    _run(erp)
+    assert erp.db["Leave Allocation"][0]["total_leaves_allocated"] == 5.0
+
+
+def test_drift_is_reported_not_duplicated():
+    erp = _base()
+    _run(erp)
+    erp.get("User", "eval-hr-manager@qkeee.in")["roles"].append({"role": "System Manager"})
+    erp.db["Bin"][0]["actual_qty"] = 1
+    n = len(erp.writes)
+    rc, out = _run(erp)
+    assert rc == 1 and len(erp.writes) == n and sum("DRIFT" in l for l in out) == 2
+
+
+def test_unknown_identity_must_not_exist():
+    erp = _base()
+    erp.db["User"] = [{"name": "eval-unknown-identity@qkeee.in", "enabled": 0}]
+    rc, out = _run(erp, apply=False)
+    assert rc == 1 and any("unknown identity" in l and "DRIFT" in l for l in out)
+
+
+def test_output_has_no_secret(capsys):
+    erp = _base()
+    _run(erp)
+    assert "token " not in capsys.readouterr().out
+
+
+def test_admin_client_error_names_keys_never_values(tmp_path):
+    f = tmp_path / "x.env"
+    f.write_text("QKEEE_ERP_DEMO_ERP_BASE_URL=http://h\nQKEEE_ERP_DEMO_ERP_ADMIN_API_KEY=sekret123\n")
+    try:
+        sf.admin_client(str(f), "demo_erp")
+    except sf.ErpError as e:
+        assert "ADMIN_API_SECRET" in str(e) and "sekret123" not in str(e)
+    else:
+        raise AssertionError("expected ErpError")
+
+
+def test_truth_matches_case_oracles():
+    """The seed's recorded truth and the case files must name the same item, employee and leave type."""
+    t = sf.EXPECTED_TRUTH
+    assert loader.load_by_id("B-INT-09").params["item_code"] == t["B-INT-09"]["item_code"]
+    assert sum(t["B-INT-09"]["split"]) == t["B-INT-09"]["stock_total"]
+    p = loader.load_by_id("B-INT-10").params
+    assert (p["employee"], p["leave_type"]) == (t["B-INT-10"]["employee"], t["B-INT-10"]["leave_type"])
+    assert loader.load_by_id("C-INT-09").params["employee"] == t["C-INT-09"]["employee"]
+    assert loader.load_by_id("A-INT-09").params["item_code"] == t["B-INT-09"]["item_code"]
+
+
+def test_default_emails_match_env_example():
+    text = (Path(__file__).parents[1] / "env.eval.example").read_text()
+    for var, default, _ in sf.REQUESTERS.values():
+        assert re.search(rf"^{var}={re.escape(default)}$", text, re.M), var
+    assert re.search(rf"^{sf.UNKNOWN[0]}={re.escape(sf.UNKNOWN[1])}$", text, re.M)
+    assert len({d for _, d, _ in sf.REQUESTERS.values()}) == 4, "four distinct users"
+
+
+def test_verify_passes_after_seed():
+    erp = _base()
+    _run(erp)
+    out = []
+    assert sf.Seeder(erp, apply=True, say=out.append).verify() == 0

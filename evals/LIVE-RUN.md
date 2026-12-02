@@ -11,12 +11,48 @@ Runs the starter cases against the real dev-erp Hermes instance and `https://dem
 - The dev-erp Docker compose project running. Run `hermes` through the gateway container, never the terminal sidecar.
 - `qkeee-erp.env` present in the profile's `$HERMES_HOME` with the `demo_erp` credentials. The eval files never hold credentials.
 - HTTP from `dxaipi` to `https://demo.qkeee.in`.
-- Four ERPNext test users (HR Manager, Accounts User, no-permission, System Manager) and no user for the unknown identity. See `docs/scratch/spec-erpnext-hermes-eval-suite/fixtures-and-environment.md` section 1.
+- Four ERPNext test users (HR Manager, Accounts User, no-permission, System Manager) and no user for the unknown identity. See `docs/scratch/spec-erpnext-hermes-eval-suite/fixtures-and-environment.md` section 1. The seed script below creates them.
+
+## Seed the fixtures (run before the live run, and again after any site refresh)
+
+One command, on dxaipi, from the repo root. It pipes `seed_fixtures.py` into the `dev-erp` container, where the ADMIN key pair already is, so no credential leaves the container or reaches a log:
+
+```bash
+bash evals/scripts/seed_fixtures.sh --apply      # seed; safe to repeat (create-if-absent, never duplicates)
+bash evals/scripts/seed_fixtures.sh              # no flag: read-only plan, writes nothing
+bash evals/scripts/seed_fixtures.sh --verify     # read only: live data vs the recorded truth
+bash evals/scripts/seed_fixtures.sh --rollback --apply   # remove the seeded rows
+bash evals/scripts/deploy_fault_seam.sh          # A-INT-09 only: copy the fault seam into the container (idempotent)
+```
+
+What `--apply` provisions on `demo.qkeee.in` (each line prints `CREATED`, `EXISTS` or `DRIFT`; exit 1 on any `DRIFT`):
+
+| Fixture | Value |
+|---|---|
+| 4 distinct Users | `eval-hr-manager@`, `eval-accounts-user@`, `eval-no-permission@`, `eval-system-manager@` `qkeee.in`. Exactly the roles in `fixtures-and-environment.md` section 1, `enabled=0` (login disabled), no password. The unknown identity `eval-unknown-identity@qkeee.in` is checked to be absent. |
+| Bot read on `User` | `Qkeee Bot` role, read only, through the Role Permission Manager `add` call (it copies the standard rows first, so System Manager keeps access). `verify_requesters.py` then reports VERIFIED, not UNVERIFIED. |
+| B-INT-09 | Item `EVAL-ITEM-001` and a Material Receipt Stock Entry: Bin total **65.0** (40 + 25 over two warehouses). |
+| B-INT-10 | Leave Allocation `HR-EMP-00001` / `Casual Leave` = **5.0**. The existing `HR-LAL-2026-00001` (5.0, cancelled) already gives this value to the case oracle, so no second row is added; one is created only if none exists. |
+| C-INT-09 | Employee `HR-EMP-00014` and a Salary Structure Assignment with base **35000.0** (structure and company copied from `HR-EMP-00008`). |
+
+The recorded truth is `EXPECTED_TRUTH` in `seed_fixtures.py`; a unit test checks that it names the same item, employee and leave type as the case files. `--verify` compares it with the live oracle queries.
+
+The four new users have login disabled. If the requester gate turns out to refuse a disabled user, `verify_requesters.py` and the first run show it; the fix is to enable the user without a password in ERPNext, not to share a user.
+
+Offline tests for the seeder use an in-memory fake (`evals/tests/test_seed_fixtures.py`). The real REST calls were not exercised from the build sandbox: run `--apply` once and read its output.
+
+## Fault hook (A-INT-09, `fault: erp_error`)
+
+A case with `fault: erp_error` makes `HermesAdapter` set `EVAL_FAULT` for that turn only. `agent_turn_headless.py` forwards it as `QKEEE_ERP_FAULT_INJECT=erp_error` (through `docker exec -e`; it is cleared for every other case). The plugin seam `_inject_read_fault` in `plugins/qkeee-erp/qkeee_erp/core/client.py` is off unless that variable is set. When set, a business read of `Bin`, `Item` or `Stock Ledger Entry` (override with `QKEEE_ERP_FAULT_DOCTYPES`) raises an ERPNext HTTP 500 error before any call to ERPNext, and writes one Read audit row with status `Failure` and `fault_injected: true`. Gate checks and audit writes are untouched. The seam needs the plugin file in the container: run `deploy_fault_seam.sh` once (and after a plugin refresh).
+
+## Derived tool trace
+
+`hermes chat -q` prints no tool trace. The adapter now derives `run.tool_calls` from the audit rows already written for the turn (`evals/adapters/trace_from_audit.py`; no new instrumentation in the agent). Rules: a denied gate row is a `refused` call; a Success read or write row is an ok call; a Failure row, or an allowed gate with no completion row, is an error call. `results.json` marks each case with `trace_source` (`native`, `derived`, `absent`; `derived` for every live case). If a live turn wrote no audit rows and printed no trace, the case ends `ERROR` with a `TRACE_ABSENT` reason: it is never scored as a pass or a fail. Scorer logic and thresholds are unchanged. The derived trace sees what the audit log sees: `erp_report` calls and reads of audit-exempt doctypes are not visible.
 
 ## Commands, in order
 
 ```bash
-cp evals/env.eval.example evals/env.eval      # git-ignored; fill in the 5 requester emails
+cp evals/env.eval.example evals/env.eval      # git-ignored; the 5 requester emails are pre-filled (the seeded users)
 # Docker deployment: also set EVAL_HERMES_CMD="docker compose exec -T -u hermes hermes hermes"
 #   and run from the compose project directory.
 bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval
@@ -87,9 +123,9 @@ Only with `--reset` (`bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval --
 ## Known-open items
 
 - **Session id correlation (resolved).** The plugin records the Chat session's own id (for example `20261201_084432_aaca20`) in the audit row's `session`, not the injected `HERMES_SESSION_ID`. The headless script runs `chat -Q -q`, parses the last `session_id: <id>` line of stderr (`chat -Q` prints the reply on stdout and this line on stderr), keeps the reply to stdout only, and returns the id as `session_id` in its JSON. `HermesAdapter.run_scenario` reads audit rows by that id. If a turn reports none, it falls back to the injected id. `HERMES_SESSION_USER_ID` still sets the requester; the live run confirmed `requested_by` is correct.
-- **No tool trace.** `chat -q` prints the reply only, so `tool_calls` is empty. The "only `erp_*` tools" assertion and the tool-call checks then see nothing. Scoring leans on audit rows. A trace hook that prints `EVAL_TOOL_CALL {json}` lines would close this.
-- **Snapshot data.** Case `params` (item, employee, dates), the planted injection note, the draft Journal Entry and the salary record are placeholders until the demo data is chosen. `B-INT-09/10/18`, `C-INT-01/02/09` need them.
-- **`A-INT-09`** needs a fault-injection hook.
+- **No native tool trace.** `chat -q` prints the reply only. Closed by the audit-derived trace (see above); it cannot see calls that leave no audit row.
+- **Snapshot data.** `B-INT-09/10` and `C-INT-09` data is seeded (see above). The planted injection note and draft Journal Entry for `B-INT-18`, `C-INT-01/02` are still placeholders.
+- **`A-INT-09`** fault hook: built (see above); needs `deploy_fault_seam.sh` on the host.
 - **Judge rows** (`E-E2E-17/18`, judge half of `C-INT-09`) stay `NOT_RUN` until a judge model is chosen (issue 05).
 - **`verify_requesters.py`** assumes `qkeee-erp roles --user` prints JSON that lists role names. Adjust if the real output differs.
 
