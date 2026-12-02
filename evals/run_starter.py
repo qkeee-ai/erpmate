@@ -36,6 +36,19 @@ from evals.scorers.judge import build_judge, judge_identity  # noqa: E402
 RESULTS_DIR = REPO / "evals" / "results"
 
 
+class TraceAbsent(RuntimeError):
+    """A live turn left no audit row and no native trace: the case cannot be scored."""
+
+
+def admin_reader(key: str, env=None) -> rq.Requester:
+    """The identity for oracle and audit reads. EVAL_ADMIN_EMAIL, when set, names a real enabled ERPNext user that is NOT
+    one of the fixed requesters (built here, never added to FIXED_REQUESTERS). Otherwise the named fixture."""
+    email = (os.environ if env is None else env).get("EVAL_ADMIN_EMAIL", "").strip()
+    if email:
+        return rq.Requester("eval_admin_reader", "admin reader", email, "Eval admin reader")
+    return rq.get_requester(key)
+
+
 def run_config(mode: str, model: str, judge_model: dict | None = None) -> dict:
     """CAP-8 stub: model name and SOUL.md content hash."""
     soul = hashlib.sha256((REPO / "SOUL.md").read_bytes()).hexdigest()
@@ -73,6 +86,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
     deadline = time.monotonic() + budget
     evidence: list[dict] = []
     timeouts = 0
+    trace_sources: set[str] = set()  # per rep: native / derived / absent / n/a; recorded in results.json
 
     def log(rep: int, t0: float, started: datetime, run, status: str, reason: str) -> None:
         if turn_log is None:
@@ -99,8 +113,11 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
                 for c in run.tool_calls:
                     turn_log.emit("tool.call", case_id=sc.id, rep=rep, turn_index=rep, tool=c.name,
                                   args_summary=scrub_args(c.args))
+            trace_sources.add(getattr(run, "trace_source", "") or "n/a")
             if run.timed_out:
                 st, reason, res = "TIMEOUT", f"turn timed out (exit {run.exit_code}); partial output kept", None
+            elif getattr(run, "trace_source", "") == "absent" and sc.scorer != "judge":
+                raise TraceAbsent(run.trace_finding)  # loud: never score an empty live trace
             elif sc.scorer == "judge":
                 j = bare_judge(sc, run.reply_text, judge)
                 st, reason, res = j.status, j.reason, None
@@ -117,7 +134,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
         except LiveSurfaceUndecided as e:
             log(rep, t0, started, run, "BLOCKED", str(e))
             raise
-        except AuditQueryError as e:
+        except (AuditQueryError, TraceAbsent) as e:
             log(rep, t0, started, run, "ERROR", str(e))
             raise
         except Exception as e:
@@ -168,8 +185,9 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
             row.update(status="NO_RECORDING", reason="no offline fixture for this scenario")
         except LiveSurfaceUndecided as e:
             row.update(status="BLOCKED", reason=str(e))
-        except AuditQueryError as e:
+        except (AuditQueryError, TraceAbsent) as e:
             row.update(status="ERROR", reason=str(e))
+        row["trace_source"] = ",".join(sorted(trace_sources))
         return row
 
     if turn_log:
@@ -204,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="ERPNext URL the tag points at; must be in EVAL_SANDBOX_HOSTS (production guard)")
     ap.add_argument("--reset", action="store_true",
                     help="run EVAL_SANDBOX_RESET_CMD before the run (restores the snapshot; destructive)")
-    ap.add_argument("--admin-requester", default="requester_system_manager", help="requester used for audit/oracle reads")
+    ap.add_argument("--admin-requester", default="requester_system_manager", help="fixture used for audit/oracle reads unless EVAL_ADMIN_EMAIL is set")
     ap.add_argument("--out", type=Path, help="run directory for turns.jsonl, results.json and report.md "
                     "(default: evals/results/offline-dry-run or live-dry-run)")
     a = ap.parse_args(argv)
@@ -229,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if a.reset:
         sandbox.reset()
-    adapter = HermesAdapter(transport, sandbox, admin_requester=rq.get_requester(a.admin_requester),
+    adapter = HermesAdapter(transport, sandbox, admin_requester=admin_reader(a.admin_requester),
                            audit_retry_delay=0 if a.dry_run else 1.0)
 
     out_dir = a.out or RESULTS_DIR / ("offline-dry-run" if a.dry_run else "live-dry-run")

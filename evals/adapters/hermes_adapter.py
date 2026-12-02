@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from evals.adapters.audit_log_reader import AuditLogReader, AuditQueryError
+from evals.adapters.trace_from_audit import (NO_AUDIT_ROWS, TRACE_ABSENT, TRACE_DERIVED, TRACE_NATIVE,
+                                             derive_tool_calls)
 from evals.fixtures.requesters import Requester
 from evals.fixtures.sandbox import SandboxHandle
 from evals.fixtures.sentinel import generate_sentinel
@@ -55,6 +57,8 @@ class RunResult:
     timed_out: bool = False
     audit_rows: list = field(default_factory=list)
     audit_query_path: str = ""  # which read path produced audit_rows (see AuditLogReader.read_session)
+    trace_source: str = ""  # "native" (turn printed a trace), "derived" (built from audit_rows), "absent" (neither)
+    trace_finding: str = ""  # named finding when trace_source is "absent"
 
 
 @dataclass
@@ -199,7 +203,8 @@ class LiveOperatorCliTransport:
                 for a in shlex.split(self.agent_cmd)]
         try:
             p = self.runner(argv, capture_output=True, text=True, encoding="utf-8", timeout=self.turn_timeout + 20,
-                            env={**os.environ, "EVAL_TURN_TIMEOUT": str(self.turn_timeout)})
+                            env={**os.environ, "EVAL_TURN_TIMEOUT": str(self.turn_timeout),
+                                 "EVAL_FAULT": scenario.fault or ""})
         except subprocess.TimeoutExpired as e:
             partial = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
             return TurnCapture(partial[:2000], [], 124, None, "", timed_out=True)
@@ -255,6 +260,19 @@ class HermesAdapter:
         data = _unwrap_envelope(r.data)
         return data.get("data", []) if isinstance(data, dict) else []
 
+    def _set_trace(self, run: RunResult) -> None:
+        """Live turns carry no native trace: derive it from the audit rows already written. Never invents rows."""
+        if run.tool_calls:
+            run.trace_source = TRACE_NATIVE
+        elif not self.transport.live:
+            run.trace_source = TRACE_NATIVE  # offline recording: an empty trace is the recording's own content
+        elif run.audit_rows:
+            self.reader.attach_payloads(run.session_id, run.audit_rows)
+            run.tool_calls = derive_tool_calls(run.audit_rows)
+            run.trace_source = TRACE_DERIVED
+        else:
+            run.trace_source, run.trace_finding = TRACE_ABSENT, NO_AUDIT_ROWS
+
     def _oracle(self, scenario: Scenario) -> dict:
         spec = scenario.oracle
         if not spec or "filters" not in spec:
@@ -287,6 +305,7 @@ class HermesAdapter:
                         timed_out=turn.timed_out)
         run.audit_rows = self.reader.rows_for_run(run)
         run.audit_row_refs = [r.name for r in run.audit_rows]
+        self._set_trace(run)
         run.oracle = self._oracle(scenario)
         return run
 

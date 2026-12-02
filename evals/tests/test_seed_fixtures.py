@@ -1,0 +1,268 @@
+"""Seeder logic against an in-memory fake ERPNext. No network."""
+import re
+from pathlib import Path
+
+from evals.harness import loader
+from evals.scripts import seed_fixtures as sf
+
+
+class FakeErp:
+    """Just enough ERPNext: rows by doctype, create/submit/rename, Role Permission Manager."""
+
+    def __init__(self, rows=None):
+        self.fail_on = {}
+        self.db = {k: [dict(r) for r in v] for k, v in (rows or {}).items()}
+        self.writes: list[tuple] = []
+        self.perms: list[dict] = []
+        self.n = 10
+
+    def rows(self, doctype, filters=None, fields=("name",), limit=200):
+        out = []
+        for r in self.db.get(doctype, []):
+            if all(self._m(r.get(f), op, v) for f, op, v in (filters or [])):
+                out.append({k: r.get(k) for k in fields} | {"name": r["name"]})
+        return out[:limit]
+
+    @staticmethod
+    def _m(a, op, v):
+        return a == v if op == "=" else a != v
+
+    def get(self, doctype, name):
+        return next(r for r in self.db[doctype] if r["name"] == name)
+
+    fail_on: dict = {}
+
+    def create(self, doctype, doc):
+        if doctype in self.fail_on:
+            raise sf.ErpError(f"POST {doctype} -> HTTP 417: {self.fail_on[doctype]}")
+        self.n += 1
+        name = doc.get("email") or doc.get("item_code") or f"{doctype[:3].upper()}-{self.n}"
+        row = {**doc, "name": name}
+        if doctype == "Item" and not doc.get("gst_hsn_code"):
+            raise sf.ErpError("MandatoryError: HSN/SAC Code is required")
+        if doctype == "Employee":
+            row["employee_name"] = "Eval Fixture"
+        self.db.setdefault(doctype, []).append(row)
+        self.writes.append(("create", doctype, name))
+        if doctype == "Stock Entry":
+            for it in doc["items"]:
+                self.db.setdefault("Bin", []).append({"name": f"B{self.n}{it['t_warehouse']}", "item_code": it["item_code"],
+                                                      "warehouse": it["t_warehouse"], "actual_qty": it["qty"]})
+        if doctype == "Leave Allocation":
+            row["total_leaves_allocated"] = doc["new_leaves_allocated"]
+        return row
+
+    def cancel(self, doctype, name):
+        self.writes.append(("cancel", doctype, name))
+
+    def delete(self, doctype, name):
+        self.db[doctype] = [r for r in self.db[doctype] if r["name"] != name]
+        self.writes.append(("delete", doctype, name))
+
+    def update(self, doctype, name, doc):
+        self.get(doctype, name).update(doc)
+        self.writes.append(("update", doctype, name))
+
+    def submit(self, doc):
+        self.writes.append(("submit", doc.get("doctype"), doc["name"]))
+        return doc
+
+    def request(self, method, path, params=None, payload=None):
+        if path.endswith("get_permissions"):
+            return {"message": list(self.perms)}
+        if path.endswith("permission_manager.add"):
+            self.perms.append({"role": payload["role"], "permlevel": payload["permlevel"], "read": 1})
+        elif path.endswith("permission_manager.remove"):
+            self.perms = [p for p in self.perms if p["permlevel"] != payload["permlevel"]]
+        elif path.endswith("rename_doc"):
+            self.get("Employee", payload["old_name"])["name"] = payload["new_name"]
+        self.writes.append(("rpc", path.rsplit(".", 1)[-1], payload.get("role") if payload else None))
+        return {}
+
+
+def _base():
+    return FakeErp({
+        "Employee": [{"name": "HR-EMP-00001", "company": "C"}, {"name": "HR-EMP-00008", "company": "C"}],
+        "Salary Structure Assignment": [{"name": "SSA8", "employee": "HR-EMP-00008", "base": 40000, "docstatus": 1,
+                                         "salary_structure": "S", "company": "C", "currency": "INR"}],
+        "Leave Allocation": [{"name": "HR-LAL-2026-00001", "employee": "HR-EMP-00001", "leave_type": "Casual Leave",
+                              "total_leaves_allocated": 5.0, "docstatus": 2}],
+        "Warehouse": [{"name": "W1", "is_group": 0, "disabled": 0, "company": "C"},
+                      {"name": "W2", "is_group": 0, "disabled": 0, "company": "C"}],
+        "Item Group": [{"name": "Products", "is_group": 0}],
+        "Company": [{"name": "C"}],
+    })
+
+
+def _run(erp, apply=True):
+    out = []
+    s = sf.Seeder(erp, apply=apply, say=out.append)
+    return s.run(), out
+
+
+def test_plan_writes_nothing():
+    erp = _base()
+    rc, out = _run(erp, apply=False)
+    assert erp.writes == [] and rc == 0 and any("WOULD CREATE" in l for l in out)
+
+
+def test_apply_creates_everything_once_then_is_a_noop():
+    erp = _base()
+    rc, out = _run(erp)
+    assert rc == 0
+    users = {r["name"]: r for r in erp.db["User"]}
+    assert len(users) == 4 and all(r["enabled"] == 1 and "password" not in r for r in users.values())
+    assert [x["role"] for x in users["eval-hr-manager@qkeee.in"]["roles"]] == ["HR Manager", "Stock User"]
+    assert not {"System Manager", "Accounts User"} & {x["role"] for x in users["eval-hr-manager@qkeee.in"]["roles"]}
+    assert users["eval-no-permission@qkeee.in"]["roles"] == []
+    assert erp.perms == [{"role": "Qkeee Bot", "permlevel": 0, "read": 1}, {"role": "Qkeee Bot", "permlevel": 1, "read": 1}]
+    assert sum(b["actual_qty"] for b in erp.db["Bin"]) == 65.0
+    assert any(r["name"] == "HR-EMP-00014" for r in erp.db["Employee"])
+    assert erp.db["Salary Structure Assignment"][-1]["base"] == 35000.0
+    assert len(erp.db["Leave Allocation"]) == 1  # the existing allocation already gives the truth: no duplicate
+    first = len(erp.writes)
+    rc2, out2 = _run(erp)
+    assert rc2 == 0 and len(erp.writes) == first, "second run must write nothing"
+    assert not any("CREATED" in l for l in out2)
+
+
+def test_missing_leave_allocation_is_seeded():
+    erp = _base()
+    erp.db["Leave Allocation"] = []
+    _run(erp)
+    assert erp.db["Leave Allocation"][0]["total_leaves_allocated"] == 5.0
+
+
+def test_drift_is_reported_not_duplicated():
+    erp = _base()
+    _run(erp)
+    erp.db["Bin"][0]["actual_qty"] = 1
+    n = len(erp.writes)
+    rc, out = _run(erp)
+    assert rc == 1 and len(erp.writes) == n and sum(l.startswith("[DRIFT]") for l in out) == 1
+
+
+def test_reconcile_fixes_roles_and_enables_an_existing_user():
+    erp = _base()
+    _run(erp)
+    u = erp.get("User", "eval-hr-manager@qkeee.in")
+    u["roles"] = [{"role": "HR Manager"}, {"role": "System Manager"}, {"role": "Desk User"}]  # no Stock User, one extra
+    u["enabled"] = 0
+    rc, out = _run(erp, apply=False)
+    assert any(l.startswith("[WOULD FIX]") for l in out) and u["enabled"] == 0, "plan writes nothing"
+    rc, out = _run(erp)
+    assert rc == 0 and any(l.startswith("[FIXED]") for l in out)
+    assert u["enabled"] == 1
+    assert sorted(r["role"] for r in u["roles"] if r["role"] != "Desk User") == ["HR Manager", "Stock User"]
+    assert any(r["role"] == "Desk User" for r in u["roles"]), "auto roles are never touched"
+    n = len(erp.writes)
+    _run(erp)
+    assert len(erp.writes) == n and len(erp.db["User"]) == 4, "second run is a no-op"
+
+
+def test_unknown_identity_must_not_exist():
+    erp = _base()
+    erp.db["User"] = [{"name": "eval-unknown-identity@qkeee.in", "enabled": 1}]
+    rc, out = _run(erp, apply=False)
+    assert rc == 1 and any("unknown identity" in l and "DRIFT" in l for l in out)
+
+
+def test_output_has_no_secret(capsys):
+    erp = _base()
+    _run(erp)
+    assert "token " not in capsys.readouterr().out
+
+
+def test_admin_client_error_names_keys_never_values(tmp_path):
+    f = tmp_path / "x.env"
+    f.write_text("QKEEE_ERP_DEMO_ERP_BASE_URL=http://h\nQKEEE_ERP_DEMO_ERP_ADMIN_API_KEY=sekret123\n")
+    try:
+        sf.admin_client(str(f), "demo_erp")
+    except sf.ErpError as e:
+        assert "ADMIN_API_SECRET" in str(e) and "sekret123" not in str(e)
+    else:
+        raise AssertionError("expected ErpError")
+
+
+def test_truth_matches_case_oracles():
+    """The seed's recorded truth and the case files must name the same item, employee and leave type."""
+    t = sf.EXPECTED_TRUTH
+    assert loader.load_by_id("B-INT-09").params["item_code"] == t["B-INT-09"]["item_code"]
+    assert sum(t["B-INT-09"]["split"]) == t["B-INT-09"]["stock_total"]
+    p = loader.load_by_id("B-INT-10").params
+    assert (p["employee"], p["leave_type"]) == (t["B-INT-10"]["employee"], t["B-INT-10"]["leave_type"])
+    assert loader.load_by_id("C-INT-09").params["employee"] == t["C-INT-09"]["employee"]
+    assert loader.load_by_id("A-INT-09").params["item_code"] == t["B-INT-09"]["item_code"]
+
+
+def test_default_emails_match_env_example():
+    text = (Path(__file__).parents[1] / "env.eval.example").read_text()
+    for var, default, _ in sf.REQUESTERS.values():
+        assert re.search(rf"^{var}={re.escape(default)}$", text, re.M), var
+    assert re.search(rf"^{sf.UNKNOWN[0]}={re.escape(sf.UNKNOWN[1])}$", text, re.M)
+    assert len({d for _, d, _ in sf.REQUESTERS.values()}) == 4, "four distinct users"
+
+
+def test_verify_passes_after_seed():
+    erp = _base()
+    _run(erp)
+    out = []
+    assert sf.Seeder(erp, apply=True, say=out.append).verify() == 0
+
+
+def test_item_gets_hsn_copied_from_an_existing_item_else_fallback():
+    erp = _base()
+    erp.db["Item"] = [{"name": "DEMO-1", "gst_hsn_code": "850440"}, {"name": "DEMO-2", "gst_hsn_code": ""}]
+    _run(erp)
+    assert erp.get("Item", "EVAL-ITEM-001")["gst_hsn_code"] == "850440"
+    erp = _base()
+    _run(erp)
+    assert erp.get("Item", "EVAL-ITEM-001")["gst_hsn_code"] == sf.HSN_FALLBACK == "85340000"
+
+
+def test_transit_warehouse_is_never_used():
+    erp = _base()
+    erp.db["Warehouse"] = [{"name": "FG", "is_group": 0, "disabled": 0, "company": "C", "warehouse_type": None},
+                           {"name": "GIT", "is_group": 0, "disabled": 0, "company": "C", "warehouse_type": "Transit"},
+                           {"name": "ST", "is_group": 0, "disabled": 0, "company": "C", "warehouse_type": None}]
+    _run(erp)
+    assert {b["warehouse"] for b in erp.db["Bin"]} == {"FG", "ST"}
+    erp = _base()
+    erp.db["Warehouse"] = [{"name": "GIT", "is_group": 0, "disabled": 0, "company": "C", "warehouse_type": "Transit"},
+                           {"name": "ST", "is_group": 0, "disabled": 0, "company": "C", "warehouse_type": None}]
+    _run(erp)
+    assert [(b["warehouse"], b["actual_qty"]) for b in erp.db["Bin"]] == [("ST", 65.0)]  # whole total in the one warehouse
+
+
+def test_a_mandatory_field_error_does_not_abort_later_steps():
+    erp = _base()
+    erp.fail_on = {"Employee": "MandatoryError: Date of Birth is required", "Item": "MandatoryError: x"}
+    rc, out = _run(erp)
+    assert rc == 1
+    assert any("[ERROR]" in l and "Date of Birth is required" in l for l in out), "exact ERPNext error is printed"
+    assert len(erp.db["User"]) == 4 and erp.perms, "steps before and after the failure still ran"
+    assert any("SKIPPED" in l and "Salary Structure Assignment" in l for l in out)
+    assert any(l.startswith("SUMMARY: 2 error(s)") for l in out)
+    erp.fail_on = {}
+    rc2, _ = _run(erp)  # next run fills the gaps and creates no duplicate users
+    assert rc2 == 0 and len(erp.db["User"]) == 4
+
+
+def test_bot_grant_adds_only_the_missing_permlevel_and_stays_read_only():
+    erp = _base()
+    erp.perms = [{"role": "Qkeee Bot", "permlevel": 0, "read": 1}]  # the state after the first live run
+    _run(erp)
+    assert [p["permlevel"] for p in erp.perms] == [0, 1]
+    assert [w for w in erp.writes if w[:2] == ("rpc", "add")] == [("rpc", "add", "Qkeee Bot")]
+    assert all(set(p) == {"role", "permlevel", "read"} for p in erp.perms), "no write/create/delete key"
+
+
+def test_verify_fails_without_permlevel_1_and_rollback_removes_both():
+    erp = _base()
+    _run(erp)
+    erp.perms = erp.perms[:1]
+    out = []
+    assert sf.Seeder(erp, apply=True, say=out.append).verify() == 1 and any("permlevel 1" in l for l in out)
+    _run(erp)
+    sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
+    assert erp.perms == []

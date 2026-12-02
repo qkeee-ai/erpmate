@@ -2305,6 +2305,39 @@ def _check_order_by(order_by):
             f"with one lower-case fieldname (letters, digits, _).")
 
 
+# Eval test seam (off by default). When QKEEE_ERP_FAULT_INJECT=erp_error, a business READ of a doctype listed in
+# QKEEE_ERP_FAULT_DOCTYPES (default below) fails as if ERPNext answered HTTP 500. The seam writes one Read audit
+# row with status Failure and `fault_injected: true` in response_payload, so the eval can see the forced fault.
+# Gate checks, audit writes and every other call are untouched. Used only by evals/ (case fault: erp_error).
+FAULT_INJECT_ENV = "QKEEE_ERP_FAULT_INJECT"
+FAULT_DOCTYPES_ENV = "QKEEE_ERP_FAULT_DOCTYPES"
+FAULT_DOCTYPES_DEFAULT = "Bin,Item,Stock Ledger Entry"
+
+
+def _inject_read_fault(cfg: dict, doctype: str, name, requested_by, session_id, domain_code, channel,
+                       channel_metadata, internal: bool) -> None:
+    if internal or os.environ.get(FAULT_INJECT_ENV) != "erp_error":
+        return
+    targets = {d.strip() for d in (os.environ.get(FAULT_DOCTYPES_ENV) or FAULT_DOCTYPES_DEFAULT).split(",")}
+    if doctype not in targets:
+        return
+    path = f"/api/resource/{urllib.parse.quote(doctype)}"
+    detail = f"injected fault (erp_error): ERPNext API error (500) on GET {path}"
+    log_name = _audit_insert(cfg, {
+        "session": _session_or_fallback(session_id),
+        "domain_code": (domain_code or "")[:SESSION_FIELD_MAX_LEN],
+        "environment_tag": cfg.get("tag", ""),
+        "channel": _safe_channel(channel),
+        "channel_metadata": json.dumps(_redact_pii_deep(channel_metadata)) if channel_metadata else None,
+        "action": "Read", "reference_doctype": doctype, "reference_name": name or "",
+        "requested_by": requested_by or "", "timestamp": _now_iso(), "status": "Failure",
+        "user_approved": "Not Required",
+        "response_payload": json.dumps({"fault_injected": True, "error": detail}),
+    })
+    _audit_submit(cfg, log_name)
+    raise ERPNextAPIError(500, "GET", path, cfg, detail)
+
+
 def query_resource(tag: str, doctype: str, filters=None, fields: list = None, limit: int = 20,
                     *, order_by: str = None, count_only: bool = False,
                     session_id: str = None, domain_code: str = None,
@@ -2339,6 +2372,7 @@ def query_resource(tag: str, doctype: str, filters=None, fields: list = None, li
                               channel=channel, channel_metadata=channel_metadata,
                               prompt_summary=prompt_summary, latest_prompt=latest_prompt)
     cfg = get_env_config(tag)
+    _inject_read_fault(cfg, doctype, None, requested_by, session_id, domain_code, channel, channel_metadata, internal)
     if count_only:
         params = {"doctype": doctype}
         if filters:
@@ -2422,6 +2456,7 @@ def get_resource(tag: str, doctype: str, name: str, strip_noise: bool = True,
                               channel=channel, channel_metadata=channel_metadata,
                               prompt_summary=prompt_summary, latest_prompt=latest_prompt)
     cfg = get_env_config(tag)
+    _inject_read_fault(cfg, doctype, name, requested_by, session_id, domain_code, channel, channel_metadata, internal)
     path = f"/api/resource/{urllib.parse.quote(doctype)}/{urllib.parse.quote(name)}"
     result = _request(cfg, "GET", path)
     data = result.get("data")

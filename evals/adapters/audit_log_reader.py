@@ -37,6 +37,7 @@ class AuditRow:
     status: str = ""
     session: str = ""
     approval_state: str = ""
+    response_payload: Any = None  # filled by AuditLogReader.attach_payloads(); None = not read
 
     @property
     def is_write(self) -> bool:
@@ -115,6 +116,14 @@ class AuditLogReader:
                 raise AuditQueryError("audit read failed on every path: " + " | ".join(errors)) from e
             return [], "empty_after_fallback"
         return rows, "requested_by_client_filter" if rows else "empty_after_fallback"
+
+    def attach_payloads(self, session: str, rows: list[AuditRow], *, limit: int = 200) -> None:
+        """Fill `response_payload` on `rows` with one extra read of that session (the default read leaves it out:
+        read rows can carry up to 20000 characters). Needed only to tell a gate-decision row from a real read."""
+        by_name = {d.get("name"): _diff(d.get("response_payload"))
+                   for d in self._query(AUDIT_DOCTYPE, [["session", "=", session]], ["name", "response_payload"], limit)}
+        for r in rows:
+            r.response_payload = by_name.get(r.name, {})
 
     def rows_for_run(self, run_result) -> list[AuditRow]:
         """Rows written by this run's chat session, independent of what the reply claims."""

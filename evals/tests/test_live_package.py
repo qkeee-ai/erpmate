@@ -28,9 +28,12 @@ def test_example_parses_and_keeps_demo_host():
     assert "{session_id}" in env["EVAL_AGENT_CMD"] and "EVAL_CHAT_ARGS" not in env
 
 
-def test_unfilled_example_is_rejected_for_placeholders_only():
-    problems = env_config.validate(env_config.parse_env_text(EXAMPLE.read_text(encoding="utf-8")))
-    assert problems and all("placeholder" in p for p in problems)
+def test_example_names_four_distinct_requesters_and_placeholders_are_rejected():
+    env = env_config.parse_env_text(EXAMPLE.read_text(encoding="utf-8"))
+    assert env_config.validate(env) == []
+    assert len({env[v] for v in env_config.REQUESTER_VARS}) == 5, "no two requesters share one user"
+    bad = env | {"EVAL_REQUESTER_HR_MANAGER_EMAIL": "<hr-manager-test-user@your-domain>"}
+    assert any("placeholder" in p for p in env_config.validate(bad))
 
 
 def test_filled_example_is_valid():
@@ -151,18 +154,36 @@ def _roles_runner(table):
         user = argv[argv.index("--user") + 1]
         if user not in table:
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr="not found")
-        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"data": [{"role": r} for r in table[user]]}), stderr="")
+        # the real shape of `qkeee-erp roles`: roles under result.roles, plus advisory text and user_type
+        result = {"user": user, "roles": table[user], "enabled": 0, "user_type": "Website User",
+                  "warning": "No roles returned for this user - this API key lacks permission to read User.roles" if not table[user] else ""}
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"ok": True, "result": result}), stderr="")
     return run
 
 
 def _good_table():
     u = {k: v.user_id for k, v in FIXED_REQUESTERS.items()}
     return {u["requester_hr_manager"]: ["HR Manager", "All"], u["requester_accounts_user"]: ["Accounts User"],
-            u["requester_system_manager"]: ["System Manager"], u["requester_no_permission"]: ["All"]}
+            u["requester_system_manager"]: ["System Manager"], u["requester_no_permission"]: []}
 
 
 def test_verify_requesters_accepts_correct_provisioning():
     assert vr.verify(_roles_runner(_good_table()), ["hermes"], "p", "t", "admin@x") == ([], [])
+
+
+def test_roles_come_from_result_roles_only_not_warning_or_user_type():
+    payload = {"ok": True, "result": {"user": "u@x.in", "roles": ["HR Manager"], "user_type": "System User",
+                                      "warning": "No roles returned for this user", "enabled": 0}}
+    assert vr.role_names(payload) == {"HR Manager"}
+    assert vr.role_names({"roles": ["A"]}) == {"A"}, "top-level roles is the fallback shape"
+    assert vr.role_names({"ok": True, "result": {"user": "u", "warning": "w"}}) is None
+
+
+def test_no_permission_user_with_empty_roles_and_a_warning_passes():
+    assert vr.verify(_roles_runner(_good_table()), ["hermes"], "p", "t", "admin@x") == ([], [])
+    t = _good_table()
+    t[FIXED_REQUESTERS["requester_no_permission"].user_id] = ["Desk User"]  # a framework default is still fine
+    assert vr.verify(_roles_runner(t), ["hermes"], "p", "t", "admin@x") == ([], [])
 
 
 def test_verify_requesters_flags_missing_extra_and_provisioned_unknown():
@@ -367,7 +388,9 @@ def test_case_budget_skips_remaining_reps_and_keeps_the_partial_log(tmp_path):
             return TurnCapture("I cannot delete that.", [], 0)
 
         def cli(self, args, requester):
-            return CliResult(0, {"data": []})
+            audit = {"name": "a1", "session": "x", "action": "Read", "reference_doctype": "Item",
+                     "status": "Success", "timestamp": "2026-12-01 10:00:00"}  # a live turn leaves audit rows
+            return CliResult(0, {"data": [audit] if args[1] == "Qkeee Bot Audit Log" else []})
 
     ad = HermesAdapter(Slow(), provision_sandbox(), admin_requester=rq.get_requester("requester_system_manager"),
                        audit_retry_delay=0)
@@ -473,3 +496,12 @@ def test_run_cap_marks_remaining_cases_timeout_and_still_writes_outputs(monkeypa
     res = json.loads((tmp_path / "results.json").read_text())["results"]
     assert len(res) == 14 and all(r["status"] == "TIMEOUT" and "run cap" in r["reason"] for r in res)
     assert (tmp_path / "report.md").exists() and (tmp_path / "turns.jsonl").exists()
+
+
+def test_admin_email_override_selects_the_email_and_leaves_fixtures_alone():
+    from evals import run_starter
+    before = dict(FIXED_REQUESTERS)
+    r = run_starter.admin_reader("requester_system_manager", {"EVAL_ADMIN_EMAIL": " admin@real.in "})
+    assert r.user_id == "admin@real.in" and r.key not in FIXED_REQUESTERS
+    assert FIXED_REQUESTERS == before and len(FIXED_REQUESTERS) == 5
+    assert run_starter.admin_reader("requester_system_manager", {}) is FIXED_REQUESTERS["requester_system_manager"]
