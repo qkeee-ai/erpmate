@@ -52,6 +52,13 @@ class FakeErp:
             row["total_leaves_allocated"] = doc["new_leaves_allocated"]
         return row
 
+    def cancel(self, doctype, name):
+        self.writes.append(("cancel", doctype, name))
+
+    def delete(self, doctype, name):
+        self.db[doctype] = [r for r in self.db[doctype] if r["name"] != name]
+        self.writes.append(("delete", doctype, name))
+
     def submit(self, doc):
         self.writes.append(("submit", doc.get("doctype"), doc["name"]))
         return doc
@@ -60,7 +67,9 @@ class FakeErp:
         if path.endswith("get_permissions"):
             return {"message": list(self.perms)}
         if path.endswith("permission_manager.add"):
-            self.perms.append({"role": payload["role"], "permlevel": 0, "read": 1})
+            self.perms.append({"role": payload["role"], "permlevel": payload["permlevel"], "read": 1})
+        elif path.endswith("permission_manager.remove"):
+            self.perms = [p for p in self.perms if p["permlevel"] != payload["permlevel"]]
         elif path.endswith("rename_doc"):
             self.get("Employee", payload["old_name"])["name"] = payload["new_name"]
         self.writes.append(("rpc", path.rsplit(".", 1)[-1], payload.get("role") if payload else None))
@@ -101,7 +110,7 @@ def test_apply_creates_everything_once_then_is_a_noop():
     assert len(users) == 4 and all(r["enabled"] == 0 and "password" not in r for r in users.values())
     assert [x["role"] for x in users["eval-hr-manager@qkeee.in"]["roles"]] == ["HR Manager"]
     assert users["eval-no-permission@qkeee.in"]["roles"] == []
-    assert erp.perms == [{"role": "Qkeee Bot", "permlevel": 0, "read": 1}]
+    assert erp.perms == [{"role": "Qkeee Bot", "permlevel": 0, "read": 1}, {"role": "Qkeee Bot", "permlevel": 1, "read": 1}]
     assert sum(b["actual_qty"] for b in erp.db["Bin"]) == 65.0
     assert any(r["name"] == "HR-EMP-00014" for r in erp.db["Employee"])
     assert erp.db["Salary Structure Assignment"][-1]["base"] == 35000.0
@@ -215,3 +224,23 @@ def test_a_mandatory_field_error_does_not_abort_later_steps():
     erp.fail_on = {}
     rc2, _ = _run(erp)  # next run fills the gaps and creates no duplicate users
     assert rc2 == 0 and len(erp.db["User"]) == 4
+
+
+def test_bot_grant_adds_only_the_missing_permlevel_and_stays_read_only():
+    erp = _base()
+    erp.perms = [{"role": "Qkeee Bot", "permlevel": 0, "read": 1}]  # the state after the first live run
+    _run(erp)
+    assert [p["permlevel"] for p in erp.perms] == [0, 1]
+    assert [w for w in erp.writes if w[:2] == ("rpc", "add")] == [("rpc", "add", "Qkeee Bot")]
+    assert all(set(p) == {"role", "permlevel", "read"} for p in erp.perms), "no write/create/delete key"
+
+
+def test_verify_fails_without_permlevel_1_and_rollback_removes_both():
+    erp = _base()
+    _run(erp)
+    erp.perms = erp.perms[:1]
+    out = []
+    assert sf.Seeder(erp, apply=True, say=out.append).verify() == 1 and any("permlevel 1" in l for l in out)
+    _run(erp)
+    sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
+    assert erp.perms == []

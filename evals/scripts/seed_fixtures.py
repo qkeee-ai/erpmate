@@ -24,6 +24,7 @@ import urllib.request
 DEFAULT_ENV_FILE = "/opt/data/profiles/dev-erp/plugin-data/qkeee-erp/qkeee-erp.env"
 MARK = "eval-fixture"
 BOT_ROLE = "Qkeee Bot"
+BOT_USER_PERMLEVELS = (0, 1)
 PM = "/api/method/frappe.core.page.permission_manager.permission_manager."
 
 # fixture key -> (env var, default email, roles). Roles follow fixtures-and-environment.md section 1: exactly these.
@@ -162,19 +163,27 @@ class Seeder:
             self.note(f"unknown identity {unknown} absent (correct)", "EXISTS")
 
     # ---- bot read on User --------------------------------------------------------------------------------------
-    def bot_user_read(self) -> None:
-        """Role Permission Manager `add` copies the standard rows to Custom DocPerm first, so System Manager keeps access."""
+    def bot_rows(self) -> dict:
+        """The bot role's permission rows on User, by permlevel."""
         rows = self.erp.request("GET", PM + "get_permissions", {"doctype": "User"}).get("message") or []
-        mine = [r for r in rows if r.get("role") == BOT_ROLE and not r.get("permlevel")]
-        if not mine:
-            self.write(f"{BOT_ROLE} read on User (read only)", lambda: self.erp.request(
-                "POST", PM + "add", payload={"parent": "User", "role": BOT_ROLE, "permlevel": 0}))
-        elif not mine[0].get("read"):
-            self.write(f"{BOT_ROLE} read on User (tick read)", lambda: self.erp.request(
-                "POST", PM + "update", payload={"doctype": "User", "role": BOT_ROLE, "permlevel": 0,
-                                                "ptype": "read", "value": 1, "if_owner": 0}))
-        else:
-            self.note(f"{BOT_ROLE} read on User", "EXISTS")
+        return {int(r.get("permlevel") or 0): r for r in rows if r.get("role") == BOT_ROLE}
+
+    def bot_user_read(self) -> None:
+        """Read only, on User, at permlevel 0 AND 1. Level 1 is what unhides the `roles` child table; without it the
+        roles query returns an empty list. `add` copies the standard rows to Custom DocPerm first, so System Manager
+        keeps access, and ticks read and nothing else."""
+        mine = self.bot_rows()
+        for level in BOT_USER_PERMLEVELS:
+            what = f"{BOT_ROLE} read on User permlevel {level}"
+            if level not in mine:
+                self.write(what + " (read only)", lambda l=level: self.erp.request(
+                    "POST", PM + "add", payload={"parent": "User", "role": BOT_ROLE, "permlevel": l}))
+            elif not mine[level].get("read"):
+                self.write(what + " (tick read)", lambda l=level: self.erp.request(
+                    "POST", PM + "update", payload={"doctype": "User", "role": BOT_ROLE, "permlevel": l,
+                                                    "ptype": "read", "value": 1, "if_owner": 0}))
+            else:
+                self.note(what, "EXISTS")
 
     # ---- B-INT-09: item + stock --------------------------------------------------------------------------------
     def stock(self) -> None:
@@ -294,6 +303,11 @@ class Seeder:
         c = EXPECTED_TRUTH["C-INT-09"]
         got = sum(float(r.get("base") or 0) for r in self.erp.rows("Salary Structure Assignment", [["employee", "=", c["employee"]]], ["base"]))
         problems += [] if got == c["base"] else [f"C-INT-09 base {got} != {c['base']}"]
+        mine = self.bot_rows()
+        for level in BOT_USER_PERMLEVELS:
+            row = mine.get(level, {})
+            if not row.get("read") or any(row.get(k) for k in ("write", "create", "delete", "submit", "cancel")):
+                problems.append(f"{BOT_ROLE} on User permlevel {level} must be read only (row: {row or 'missing'})")
         for p in problems:
             self.say(f"[FAIL] {p}")
         self.say("truth matches the case oracles" if not problems else f"{len(problems)} mismatch(es)")
@@ -322,13 +336,15 @@ class Seeder:
         for email in emails().values():
             for r in self.erp.rows("User", [["name", "=", email]]):
                 drop("User", r["name"], False)
-        mine = [r for r in (self.erp.request("GET", PM + "get_permissions", {"doctype": "User"}).get("message") or [])
-                if r.get("role") == BOT_ROLE and not r.get("permlevel")]
-        if mine and self.apply:
-            self.erp.request("POST", PM + "remove", payload={"doctype": "User", "role": BOT_ROLE, "permlevel": 0, "if_owner": 0})
-            self.note(f"{BOT_ROLE} read on User", "DELETED")
-        elif mine:
-            self.note(f"{BOT_ROLE} read on User", "WOULD DELETE")
+        for level in BOT_USER_PERMLEVELS:
+            if level not in self.bot_rows():
+                continue
+            what = f"{BOT_ROLE} read on User permlevel {level}"
+            if self.apply:
+                self.erp.request("POST", PM + "remove", payload={"doctype": "User", "role": BOT_ROLE, "permlevel": level, "if_owner": 0})
+                self.note(what, "DELETED")
+            else:
+                self.note(what, "WOULD DELETE")
         return 0
 
 

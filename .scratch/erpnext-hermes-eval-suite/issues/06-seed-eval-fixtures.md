@@ -10,3 +10,4 @@ Built and unit-tested offline. Not yet run live.
 - **Re-seed (one command, on dxaipi):** `bash evals/scripts/seed_fixtures.sh --apply`. Check with `--verify`. Fault seam: `bash evals/scripts/deploy_fault_seam.sh`. Details in `evals/LIVE-RUN.md`.
 - **Order of the live run:** `deploy_fault_seam.sh`, `seed_fixtures.sh --apply`, then the 4-case re-run with `EVAL_IDS=B-INT-09,B-INT-10,A-INT-09,C-INT-09` and `EVAL_HERMES_CMD` set for the container.
 - **Expected after the re-run:** any FAIL left is an agent finding. Name the case and read `rep_results` and `trace_source` in `results.json`.
+- **Bot grant:** read only on `User` at permlevel 0 **and** 1 (level 1 unhides `User.roles`, which `verify_requesters.py` needs). No write, no other doctype.

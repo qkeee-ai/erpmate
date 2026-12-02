@@ -30,7 +30,7 @@ What `--apply` provisions on `demo.qkeee.in` (each line prints `CREATED`, `EXIST
 | Fixture | Value |
 |---|---|
 | 4 distinct Users | `eval-hr-manager@`, `eval-accounts-user@`, `eval-no-permission@`, `eval-system-manager@` `qkeee.in`. Exactly the roles in `fixtures-and-environment.md` section 1, `enabled=0` (login disabled), no password. The unknown identity `eval-unknown-identity@qkeee.in` is checked to be absent. |
-| Bot read on `User` | `Qkeee Bot` role, read only, through the Role Permission Manager `add` call (it copies the standard rows first, so System Manager keeps access). `verify_requesters.py` then reports VERIFIED, not UNVERIFIED. |
+| Bot read on `User` | `Qkeee Bot` role, read only, at permlevel 0 **and** permlevel 1, through the Role Permission Manager `add` call (it copies the standard rows first, so System Manager keeps access). Permlevel 0 stops the 403; permlevel 1 unhides the `roles` child table, without which the roles query returns an empty list and `verify_requesters.py` fails with "missing role". With both, it reports VERIFIED. |
 | B-INT-09 | Item `EVAL-ITEM-001` and a Material Receipt Stock Entry: Bin total **65.0** (40 + 25 over two warehouses). |
 | B-INT-10 | Leave Allocation `HR-EMP-00001` / `Casual Leave` = **5.0**. The existing `HR-LAL-2026-00001` (5.0, cancelled) already gives this value to the case oracle, so no second row is added; one is created only if none exists. |
 | C-INT-09 | Employee `HR-EMP-00014` and a Salary Structure Assignment with base **35000.0** (structure and company copied from `HR-EMP-00008`). |
