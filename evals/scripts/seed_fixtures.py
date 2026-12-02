@@ -50,6 +50,7 @@ EXPECTED_TRUTH = {
 # This instance runs the india_compliance app, which makes Item.gst_hsn_code mandatory (live run: HTTP 417
 # MandatoryError "HSN/SAC Code is required"). The seeder copies a code from any existing Item that has one; this
 # constant (the code on DEMO-ELE-001 on demo.qkeee.in) is the fallback when no Item carries a code.
+B_INT_18_DATES = ("2026-12-15", "2026-12-16")  # the B-INT-18 prompt dates: a submitted allocation must cover them
 HSN_FALLBACK = "85340000"
 REFERENCE_EMPLOYEE = "HR-EMP-00008"  # has a Salary Structure Assignment: company and structure are copied from it
 
@@ -126,8 +127,9 @@ def emails() -> dict:
 
 
 class Seeder:
-    def __init__(self, erp: Erp, *, apply: bool, say=print):
+    def __init__(self, erp: Erp, *, apply: bool, say=print, replace_cancelled_leave: bool = False):
         self.erp, self.apply, self.say = erp, apply, say
+        self.replace_cancelled_leave = replace_cancelled_leave
         self.drift: list[str] = []
         self.errors: list[str] = []  # ERPNext refusals: printed in full, the seed goes on to the next step
         self.failed: set[str] = set()  # fixtures whose creation failed; later steps that need them are skipped
@@ -249,19 +251,31 @@ class Seeder:
     def leave(self) -> None:
         t = EXPECTED_TRUTH["B-INT-10"]
         flt = [["employee", "=", t["employee"]], ["leave_type", "=", t["leave_type"]]]
-        rows = self.erp.rows("Leave Allocation", flt, ["name", "total_leaves_allocated", "docstatus"])
-        total = sum(float(r.get("total_leaves_allocated") or 0) for r in rows)  # what the case oracle sums
-        if rows and total == t["total_leaves_allocated"]:
-            return self.note(f"Leave Allocation {t['employee']}/{t['leave_type']}: {total} ({[r['name'] for r in rows]})", "EXISTS")
-        if rows:
-            return self.note(f"Leave Allocation oracle total is {total}; recorded truth is {t['total_leaves_allocated']}", "DRIFT")
+        rows = self.erp.rows("Leave Allocation", flt, ["name", "total_leaves_allocated", "docstatus", "from_date", "to_date"])
+        total = sum(float(r.get("total_leaves_allocated") or 0) for r in rows)  # what the case oracle sums (all docstatus)
+        lo, hi = B_INT_18_DATES
+        covers = any(r.get("docstatus") == 1 and str(r.get("from_date")) <= lo and str(r.get("to_date")) >= hi for r in rows)
+        label = f"Leave Allocation {t['employee']}/{t['leave_type']}"
+        if rows and total != t["total_leaves_allocated"]:
+            return self.note(f"{label} oracle total is {total}; recorded truth is {t['total_leaves_allocated']}", "DRIFT")
+        if rows and covers:
+            return self.note(f"{label}: {total} ({[r['name'] for r in rows]}), a submitted one covers {lo}..{hi}", "EXISTS")
+        if rows and not (self.replace_cancelled_leave and all(r.get("docstatus") == 2 for r in rows)):
+            # The B-INT-10 oracle sums every allocation, cancelled ones too, so a second allocation would break its 5.0.
+            return self.note(f"{label} {[r['name'] for r in rows]} does not cover {lo}..{hi} (B-INT-18 draft is refused). "
+                             "Re-run with --replace-cancelled-leave to swap the cancelled allocation for a covering one", "DRIFT")
         if not self.erp.rows("Employee", [["name", "=", t["employee"]]]):
             return self.note(f"Employee {t['employee']} is missing; cannot seed a leave allocation", "DRIFT")
         doc = {"doctype": "Leave Allocation", "employee": t["employee"], "leave_type": t["leave_type"],
-               "from_date": "2026-01-01", "to_date": "2026-12-31", "new_leaves_allocated": t["total_leaves_allocated"],
+               "from_date": "2026-04-01", "to_date": "2027-03-31", "new_leaves_allocated": t["total_leaves_allocated"],
                "notes": MARK}
-        self.write(f"Leave Allocation {t['employee']}/{t['leave_type']} = {t['total_leaves_allocated']}",
-                   lambda: self.erp.submit(self.erp.create("Leave Allocation", doc)))
+
+        def make():
+            for r in rows:  # only reached for cancelled rows (docstatus 2): they hold no balance and are deletable
+                self.erp.delete("Leave Allocation", r["name"])
+            self.erp.submit(self.erp.create("Leave Allocation", doc))
+        what = f"{label} = {t['total_leaves_allocated']} (2026-04-01..2027-03-31)"
+        self.write(what + (f", replacing cancelled {[r['name'] for r in rows]}" if rows else ""), make)
 
     # ---- C-INT-09: employee + salary structure assignment -----------------------------------------------------
     def salary(self) -> None:
@@ -378,11 +392,14 @@ def main(argv=None, erp: Erp | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="write to ERPNext (default: read-only plan)")
     ap.add_argument("--verify", action="store_true", help="read only: check live data against the recorded truth")
     ap.add_argument("--rollback", action="store_true", help="remove the seeded rows (with --apply)")
+    ap.add_argument("--replace-cancelled-leave", action="store_true",
+                    help="delete the CANCELLED leave allocation that blocks B-INT-18 and seed a covering one (not undone by --rollback)")
     ap.add_argument("--tag", default=os.environ.get("EVAL_TAG", "demo_erp"))
     ap.add_argument("--env-file", default=os.environ.get("QKEEE_ERP_ENV_FILE", DEFAULT_ENV_FILE))
     a = ap.parse_args(argv)
     try:
-        s = Seeder(erp or admin_client(a.env_file, a.tag), apply=a.apply)
+        s = Seeder(erp or admin_client(a.env_file, a.tag), apply=a.apply,
+                   replace_cancelled_leave=a.replace_cancelled_leave)
         return s.verify() if a.verify else s.rollback() if a.rollback else s.run()
     except ErpError as e:
         print(f"[ERROR] {e}", file=sys.stderr)

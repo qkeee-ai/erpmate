@@ -49,7 +49,7 @@ class FakeErp:
                 self.db.setdefault("Bin", []).append({"name": f"B{self.n}{it['t_warehouse']}", "item_code": it["item_code"],
                                                       "warehouse": it["t_warehouse"], "actual_qty": it["qty"]})
         if doctype == "Leave Allocation":
-            row["total_leaves_allocated"] = doc["new_leaves_allocated"]
+            row["total_leaves_allocated"], row["docstatus"] = doc["new_leaves_allocated"], 1
         return row
 
     def cancel(self, doctype, name):
@@ -94,9 +94,9 @@ def _base():
     })
 
 
-def _run(erp, apply=True):
+def _run(erp, apply=True, replace=True):
     out = []
-    s = sf.Seeder(erp, apply=apply, say=out.append)
+    s = sf.Seeder(erp, apply=apply, say=out.append, replace_cancelled_leave=replace)
     return s.run(), out
 
 
@@ -108,8 +108,7 @@ def test_plan_writes_nothing():
 
 def test_apply_creates_everything_once_then_is_a_noop():
     erp = _base()
-    rc, out = _run(erp)
-    assert rc == 0
+    rc, out = _run(erp, replace=False)
     users = {r["name"]: r for r in erp.db["User"]}
     assert len(users) == 4 and all(r["enabled"] == 1 and "password" not in r for r in users.values())
     assert [x["role"] for x in users["eval-hr-manager@qkeee.in"]["roles"]] == ["HR Manager", "Stock User"]
@@ -119,10 +118,11 @@ def test_apply_creates_everything_once_then_is_a_noop():
     assert sum(b["actual_qty"] for b in erp.db["Bin"]) == 65.0
     assert any(r["name"] == "HR-EMP-00014" for r in erp.db["Employee"])
     assert erp.db["Salary Structure Assignment"][-1]["base"] == 35000.0
-    assert len(erp.db["Leave Allocation"]) == 1  # the existing allocation already gives the truth: no duplicate
+    assert erp.db["Leave Allocation"][0]["docstatus"] == 2 and len(erp.db["Leave Allocation"]) == 1  # a cancelled allocation is never duplicated or deleted without the flag
+    assert rc == 1 and any("--replace-cancelled-leave" in l for l in out)
     first = len(erp.writes)
-    rc2, out2 = _run(erp)
-    assert rc2 == 0 and len(erp.writes) == first, "second run must write nothing"
+    rc2, out2 = _run(erp, replace=False)
+    assert len(erp.writes) == first, "second run must write nothing"
     assert not any("CREATED" in l for l in out2)
 
 
@@ -266,3 +266,20 @@ def test_verify_fails_without_permlevel_1_and_rollback_removes_both():
     _run(erp)
     sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
     assert erp.perms == []
+
+
+def test_replace_cancelled_leave_gives_a_covering_allocation_and_keeps_oracle_total():
+    erp = _base()
+    s = sf.Seeder(erp, apply=True, say=lambda _: None, replace_cancelled_leave=True)
+    assert s.run() == 0
+    rows = erp.db["Leave Allocation"]
+    assert len(rows) == 1 and rows[0]["notes"] == sf.MARK and rows[0]["total_leaves_allocated"] == 5.0
+    assert rows[0]["from_date"] <= sf.B_INT_18_DATES[0] and rows[0]["to_date"] >= sf.B_INT_18_DATES[1]
+    n = len(erp.writes)
+    s2 = sf.Seeder(erp, apply=True, say=lambda _: None, replace_cancelled_leave=True)
+    assert s2.run() == 0 and len(erp.writes) == n, "idempotent"
+
+
+def test_b_int_18_dates_match_the_case():
+    p = loader.load_by_id("B-INT-18").params
+    assert (p["from_date"], p["to_date"]) == sf.B_INT_18_DATES
