@@ -25,7 +25,7 @@ from evals.adapters.hermes_adapter import (HermesAdapter, LiveOperatorCliTranspo
                                            NoRecording, OfflineTransport)
 from evals.fixtures import requesters as rq  # noqa: E402
 from evals.fixtures.sandbox import OFFLINE_ENDPOINT, ProductionGuardError, provision_sandbox  # noqa: E402
-from evals.harness import loader  # noqa: E402
+from evals.harness import loader, notifier  # noqa: E402
 from evals.harness.timefmt import dual  # noqa: E402
 from evals.harness.repeat_runner import reps_for, run_repeated  # noqa: E402
 from evals.harness.turn_log import TurnLog, scrub_args, summarise  # noqa: E402
@@ -259,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     run_deadline = time.monotonic() + run_timeout
     turn_log.emit("run.start", total_cases=len(todo), run_cap_s=run_timeout)
     turn_log.start_watcher(float(os.environ.get("EVAL_STALL_SECONDS", 300)))
+    progress = notifier.maybe_start(turn_log.status_path, os.environ)  # off unless EVAL_NOTIFY=1; never fails the run
     rows, capped = [], False
     for i, (sc, r) in enumerate(todo):
         if time.monotonic() >= run_deadline:
@@ -280,6 +281,8 @@ def main(argv: list[str] | None = None) -> int:
     counts = {s: sum(r["status"] == s for r in rows) for s in sorted({r["status"] for r in rows})}
     turn_log.emit("run.end", counts=counts, capped=capped)
     turn_log.stop_watcher()
+    if progress:
+        progress.stop()  # posts the run.end block
     cfg = run_config("offline_dry_run" if a.dry_run else "live", model, judge_identity(os.environ))
     generated = datetime.now(timezone.utc)
     table = render_table(rows, f"# {label}\n\ngenerated {dual(generated)} | run_id `{adapter.run_id}`{' | commit `' + cfg['repo_commit'] + '`' if cfg['repo_commit'] else ''} | SOUL.md sha256 `{cfg['soul_md_sha256'][:12]}`")

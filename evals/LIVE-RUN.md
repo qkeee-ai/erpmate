@@ -93,7 +93,7 @@ The runner also prints `[turn] <case> rep<n> <requester> -> <status> (<ms>ms)` p
 
 **Time zones.** Machine artefacts (`turns.jsonl` `ts`, `results.json`) are UTC ISO-8601. Human-facing `report.md` and `STATUS.md` render IST (UTC+5:30) at the presentation edge through `evals/harness/timefmt.py`. A timestamp there is shown as `<date> <time> UTC / <date> <time> IST`, so a bare time is never ambiguous. Elapsed and event age are durations with units (`s`).
 
-**`STATUS.md` (the only file a chat notifier needs).** `<run dir>/STATUS.md` is rewritten atomically (temp file in the same directory, then `os.replace`) on every event. It shows: `run_id`, `updated` (UTC / IST), state, cases done/total, current case, elapsed against the run cap, `reps completed` and `rep verdicts` (PASS/FAIL/NO_RECORDING/TIMEOUT tallied per rep on each `turn.end`, so they are right even if the run dies mid-case), `case counts` (the same tally per finished case, on `case.end`), last tool call (or `none`) and event age (seconds since the last event). When the cap fires it has the line `run cap <N>s hit after <n>/<M> cases`. When the run is stalled it has `STALLED: waiting on <tool or turn> <n>s`.
+**`STATUS.md` (the only file a chat notifier needs).** `<run dir>/STATUS.md` is rewritten atomically (temp file in the same directory, then `os.replace`) on every event. It shows: `run_id`, `updated` (UTC / IST), state, cases done/total, current case, elapsed against the run cap, `reps completed` and `rep verdicts` (PASS/FAIL/NO_RECORDING/TIMEOUT tallied per rep on each `turn.end`, so they are right even if the run dies mid-case), `case counts` (the same tally per finished case, on `case.end`), last tool call (or `none`), `last turn duration` (the `wall_ms` of the latest `turn.end`, or `none`) and event age (seconds since the last event). When the cap fires it has the line `run cap <N>s hit after <n>/<M> cases`. When the run is stalled it has `STALLED: waiting on <tool or turn> <n>s`.
 
 **Stall watcher.** A daemon thread checks every few seconds. If no `turn.start`, `turn.end`, `tool.call` or `stall` event came for `EVAL_STALL_SECONDS` (default 300), it emits a `stall` event and sets the `STALLED` line. It only reports. It never kills the run. The next `turn.start`, `turn.end` or `tool.call` clears the line and resets the timer.
 
@@ -119,6 +119,29 @@ The runner also prints `[turn] <case> rep<n> <requester> -> <status> (<ms>ms)` p
 **Operator CLI envelope (why live `audit_rows` was 0).** The Operator CLI wraps every result as `{"ok": true, "result": {"data": [...], "count": N}}`. Earlier code read `data["data"]` from the wrapper, which is always empty, so live runs showed `audit_rows=0` / `empty_after_fallback` although the plugin had written rows. `LiveOperatorCliTransport.cli()` now unwraps the envelope (`_unwrap_envelope`), and the audit and oracle reads unwrap again defensively. If `ok` is false, rc is forced non-zero and the envelope `error` goes to stderr.
 
 **Reply noise.** `hermes chat` prints `Warning: Unknown toolsets: jev, qkeee_erp` to stdout at init. It is cosmetic: the tools are enabled (`hermes -p dev-erp tools list`). `agent_turn_headless.py` removes such lines (`strip_cli_noise`) from `reply_text` and returns them in `cli_warnings`, so scoring and `reply_summary` do not see them.
+
+## Progress notifier
+
+A long run can post its own progress to chat. It is off by default, so offline dry runs and CI stay silent.
+
+**The one artefact it reads.** `<run dir>/STATUS.md`. It never reads `turns.jsonl` or any other log. STATUS.md has per-rep counters (`reps completed`, `rep verdicts`), so a run killed in the middle of a case still shows the true count, not zeros. It also has `last turn duration`.
+
+**Variables.**
+
+| Variable | Default | Effect |
+|---|---|---|
+| `EVAL_NOTIFY` | off | Set `1` to turn the notifier on. |
+| `EVAL_NOTIFY_CMD` | none | Shell command that sends the post. The block is on stdin. If it is unset, the run logs a warning and posts nothing. |
+| `EVAL_NOTIFY_INTERVAL` | 300 | Seconds between interval posts. |
+| `EVAL_NOTIFY_STALL` | 600 | Seconds STATUS.md may stay unchanged before a stall post. |
+
+**Triggers.** An interval post; a post at each `case.end` (cases done goes up); a post when STATUS.md is unchanged for longer than the stall limit (once per stall); one post at `run.end` (`state: finished`). A post with the same parsed state as the last sent post is skipped.
+
+**The post.** One short block: run_id, cases done/total, current case, elapsed against the cap, reps completed with PASS / FAIL / NO_RECORDING counts, last turn duration.
+
+**Evidence of delivery.** Each send attempt adds one line to `<run dir>/notify-sends.jsonl`: `ts`, `reason`, `ok`, `exit_code`, the parsed JSON `payload` (when the command prints JSON), `stdout` and `stderr`. A send is `ok` only when the exit code is 0 and the JSON has no `error` (and no `ok: false` or `success: false`). A failed send is logged, is not counted as sent, and is tried again after 30 s. The notifier never fails the run.
+
+**Demo.** `python evals/scripts/notify_demo.py --run-dir <dir> [--send-cmd '<cmd>'] [--kill-mid-case]` runs a scripted offline run through the real notifier. It does not touch any shared target. Kill it in the middle of a case and read the last posted block.
 
 ## Reset the sandbox
 
