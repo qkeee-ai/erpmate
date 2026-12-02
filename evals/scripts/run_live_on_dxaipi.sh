@@ -17,7 +17,7 @@ set -a; . "$ENV_FILE"; set +a
 [ -n "${EVAL_AGENT_CMD:-}" ] || { echo "EVAL_AGENT_CMD is unset: no agent-turn surface." >&2; exit 2; }
 
 HERMES_CMD="${EVAL_HERMES_CMD:-hermes}"
-ADMIN="${EVAL_REQUESTER_SYSTEM_MANAGER_EMAIL}"
+ADMIN="${EVAL_ADMIN_EMAIL:-$EVAL_REQUESTER_SYSTEM_MANAGER_EMAIL}"
 
 echo "== 1/3 env access =="
 python3 evals/scripts/check_env_access.py --profile "$EVAL_PROFILE" --tag "$EVAL_TAG" \

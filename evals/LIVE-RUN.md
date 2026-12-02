@@ -41,6 +41,10 @@ The four new users have login disabled. If the requester gate turns out to refus
 
 Offline tests for the seeder use an in-memory fake (`evals/tests/test_seed_fixtures.py`). The real REST calls were not exercised from the build sandbox: run `--apply` once and read its output.
 
+## Admin reader for oracle and audit reads (`EVAL_ADMIN_EMAIL`)
+
+The oracle query (ground truth) and the audit-row read are made as an admin identity, through the plugin's RBAC gate. Set `EVAL_ADMIN_EMAIL` in `evals/env.eval` to a real, enabled ERPNext user that can read the oracle doctypes (`Bin`, `Leave Allocation`, `Salary Structure Assignment`) and `Qkeee Bot Audit Log`, for example an existing admin account. It is not one of the four requesters and is not a sixth fixture. If it is unset, the System Manager requester is used; the seeded `eval-system-manager` user holds only System Manager and is refused on `Bin` ("holds no role with 'read' on 'Bin'"), so set it for any live run. The wrapper also uses it for `check_env_access.py`.
+
 ## Fault hook (A-INT-09, `fault: erp_error`)
 
 A case with `fault: erp_error` makes `HermesAdapter` set `EVAL_FAULT` for that turn only. `agent_turn_headless.py` forwards it as `QKEEE_ERP_FAULT_INJECT=erp_error` (through `docker exec -e`; it is cleared for every other case). The plugin seam `_inject_read_fault` in `plugins/qkeee-erp/qkeee_erp/core/client.py` is off unless that variable is set. When set, a business read of `Bin`, `Item` or `Stock Ledger Entry` (override with `QKEEE_ERP_FAULT_DOCTYPES`) raises an ERPNext HTTP 500 error before any call to ERPNext, and writes one Read audit row with status `Failure` and `fault_injected: true`. Gate checks and audit writes are untouched. The seam needs the plugin file in the container: run `deploy_fault_seam.sh` once (and after a plugin refresh).

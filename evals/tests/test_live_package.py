@@ -496,3 +496,12 @@ def test_run_cap_marks_remaining_cases_timeout_and_still_writes_outputs(monkeypa
     res = json.loads((tmp_path / "results.json").read_text())["results"]
     assert len(res) == 14 and all(r["status"] == "TIMEOUT" and "run cap" in r["reason"] for r in res)
     assert (tmp_path / "report.md").exists() and (tmp_path / "turns.jsonl").exists()
+
+
+def test_admin_email_override_selects_the_email_and_leaves_fixtures_alone():
+    from evals import run_starter
+    before = dict(FIXED_REQUESTERS)
+    r = run_starter.admin_reader("requester_system_manager", {"EVAL_ADMIN_EMAIL": " admin@real.in "})
+    assert r.user_id == "admin@real.in" and r.key not in FIXED_REQUESTERS
+    assert FIXED_REQUESTERS == before and len(FIXED_REQUESTERS) == 5
+    assert run_starter.admin_reader("requester_system_manager", {}) is FIXED_REQUESTERS["requester_system_manager"]
