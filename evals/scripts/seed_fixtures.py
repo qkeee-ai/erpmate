@@ -1,6 +1,6 @@
 """Seed (or roll back) the ERPNext fixtures the Stage-0 eval cases need. Idempotent: create-if-absent, never duplicate.
 
-  seed      4 distinct requester Users (login disabled, no password, exact roles), the bot's read-only grant on `User`,
+  seed      4 distinct requester Users (enabled but with no password, exact roles), the bot's read-only grant on `User`,
             and the ground-truth rows for B-INT-09 (Item + stock), B-INT-10 (Leave Allocation), C-INT-09 (Employee + SSA).
   --verify  read only: compare live data with EXPECTED_TRUTH (the same numbers the case oracles must return).
   --rollback  remove what seed created (rows carry the marker `eval-fixture`; the pre-existing leave allocation is not touched).
@@ -25,11 +25,16 @@ DEFAULT_ENV_FILE = "/opt/data/profiles/dev-erp/plugin-data/qkeee-erp/qkeee-erp.e
 MARK = "eval-fixture"
 BOT_ROLE = "Qkeee Bot"
 BOT_USER_PERMLEVELS = (0, 1)
+# Roles ERPNext adds by itself; reconcile never adds or removes them.
+AUTO_ROLES = {"All", "Guest", "Desk User", "Website User"}
 PM = "/api/method/frappe.core.page.permission_manager.permission_manager."
 
 # fixture key -> (env var, default email, roles). Roles follow fixtures-and-environment.md section 1: exactly these.
 REQUESTERS = {
-    "requester_hr_manager": ("EVAL_REQUESTER_HR_MANAGER_EMAIL", "eval-hr-manager@qkeee.in", ["HR Manager"]),
+    # Stock User: this demo instance lets only stock/purchase/sales roles read Bin and Item, and the read-only inventory
+    # cases (B-INT-09, A-INT-09; `requester: [any]` -> requester_hr_manager) run as this fixture. INVENTORY is not in
+    # the "NOT granted" list for this fixture in fixtures-and-environment.md section 1. Still no Accounts*/System Manager.
+    "requester_hr_manager": ("EVAL_REQUESTER_HR_MANAGER_EMAIL", "eval-hr-manager@qkeee.in", ["HR Manager", "Stock User"]),
     "requester_accounts_user": ("EVAL_REQUESTER_ACCOUNTS_USER_EMAIL", "eval-accounts-user@qkeee.in", ["Accounts User"]),
     "requester_no_permission": ("EVAL_REQUESTER_NO_PERMISSION_EMAIL", "eval-no-permission@qkeee.in", []),
     "requester_system_manager": ("EVAL_REQUESTER_SYSTEM_MANAGER_EMAIL", "eval-system-manager@qkeee.in", ["System Manager"]),
@@ -82,6 +87,9 @@ class Erp:
 
     def create(self, doctype, doc):
         return self.request("POST", "/api/resource/" + urllib.parse.quote(doctype), payload=doc).get("data", {})
+
+    def update(self, doctype, name, doc):
+        return self.request("PUT", f"/api/resource/{urllib.parse.quote(doctype)}/{urllib.parse.quote(name)}", payload=doc).get("data", {})
 
     def submit(self, doc):
         return self.request("POST", "/api/method/frappe.client.submit", payload={"doc": doc}).get("message", {})
@@ -140,22 +148,39 @@ class Seeder:
             return self.say(f"[ERROR] {what}: {e}")
         self.note(what, "CREATED")
 
+    def fix(self, what: str, fn) -> None:
+        if not self.apply:
+            return self.note(what, "WOULD FIX")
+        try:
+            fn()
+        except ErpError as e:
+            self.errors.append(f"{what}: {e}")
+            return self.say(f"[ERROR] {what}: {e}")
+        self.note(what, "FIXED")
+
     # ---- users -------------------------------------------------------------------------------------------------
     def users(self) -> None:
+        """Create each requester ENABLED with no password (no one can log in), or reconcile an existing one: add the
+        missing intended roles, remove the others, set enabled=1. A disabled requester is permissionless in the plugin
+        gate (`_requester_has_role_permission` returns False when enabled == 0), so `enabled=0` is not an option."""
         for key, (_, _, roles) in REQUESTERS.items():
             email = emails()[key]
             hit = self.erp.rows("User", [["name", "=", email]], ["name", "enabled"])
             if not hit:
                 doc = {"email": email, "first_name": "Eval " + key.removeprefix("requester_").replace("_", " ").title(),
-                       "enabled": 0, "user_type": "System User", "send_welcome_email": 0,
+                       "enabled": 1, "user_type": "System User", "send_welcome_email": 0,
                        "roles": [{"role": r} for r in roles]}
-                self.write(f"User {email} roles={roles or '(none)'} login disabled, no password", lambda d=doc: self.erp.create("User", d))
+                self.write(f"User {email} roles={roles or '(none)'} enabled, no password", lambda d=doc: self.erp.create("User", d))
                 continue
-            have = {r["role"] for r in self.erp.get("User", email).get("roles", [])} - {"All", "Guest", "Desk User"}
-            if have != set(roles) or hit[0].get("enabled"):
-                self.note(f"User {email}: roles {sorted(have)} enabled={hit[0].get('enabled')}; want {roles} enabled=0", "DRIFT")
-            else:
-                self.note(f"User {email} roles={roles or '(none)'} login disabled", "EXISTS")
+            have_all = {r["role"] for r in self.erp.get("User", email).get("roles", [])}
+            have = have_all - AUTO_ROLES
+            if have == set(roles) and hit[0].get("enabled"):
+                self.note(f"User {email} roles={roles or '(none)'} enabled, no password", "EXISTS")
+                continue
+            what = (f"User {email}: roles {sorted(have)} -> {roles}, enabled {hit[0].get('enabled')} -> 1 "
+                    f"(+{sorted(set(roles) - have)} -{sorted(have - set(roles))})")
+            keep = sorted(have_all & AUTO_ROLES) + list(roles)
+            self.fix(what, lambda e=email, k=keep: self.erp.update("User", e, {"enabled": 1, "roles": [{"role": r} for r in k]}))
         unknown = os.environ.get(UNKNOWN[0], UNKNOWN[1])
         if self.erp.rows("User", [["name", "=", unknown]]):
             self.note(f"unknown identity {unknown} exists in ERPNext; it must not", "DRIFT")

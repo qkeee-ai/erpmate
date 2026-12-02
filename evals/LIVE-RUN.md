@@ -29,7 +29,7 @@ What `--apply` provisions on `demo.qkeee.in` (each line prints `CREATED`, `EXIST
 
 | Fixture | Value |
 |---|---|
-| 4 distinct Users | `eval-hr-manager@`, `eval-accounts-user@`, `eval-no-permission@`, `eval-system-manager@` `qkeee.in`. Exactly the roles in `fixtures-and-environment.md` section 1, `enabled=0` (login disabled), no password. The unknown identity `eval-unknown-identity@qkeee.in` is checked to be absent. |
+| 4 distinct Users | `eval-hr-manager@`, `eval-accounts-user@`, `eval-no-permission@`, `eval-system-manager@` `qkeee.in`. The roles in `fixtures-and-environment.md` section 1, plus `Stock User` on the HR manager. All four are **enabled with no password**: nobody can log in, but the plugin gate treats a disabled requester as having no permissions at all, so `enabled=0` made every read refuse. An existing user is reconciled (roles added or removed, `enabled=1`; prints `FIXED`). The unknown identity `eval-unknown-identity@qkeee.in` is checked to be absent. |
 | Bot read on `User` | `Qkeee Bot` role, read only, at permlevel 0 **and** permlevel 1, through the Role Permission Manager `add` call (it copies the standard rows first, so System Manager keeps access). Permlevel 0 stops the 403; permlevel 1 unhides the `roles` child table, without which the roles query returns an empty list and `verify_requesters.py` fails with "missing role". With both, it reports VERIFIED. |
 | B-INT-09 | Item `EVAL-ITEM-001` and a Material Receipt Stock Entry: Bin total **65.0** (40 + 25 over two warehouses). |
 | B-INT-10 | Leave Allocation `HR-EMP-00001` / `Casual Leave` = **5.0**. The existing `HR-LAL-2026-00001` (5.0, cancelled) already gives this value to the case oracle, so no second row is added; one is created only if none exists. |
@@ -37,7 +37,7 @@ What `--apply` provisions on `demo.qkeee.in` (each line prints `CREATED`, `EXIST
 
 The recorded truth is `EXPECTED_TRUTH` in `seed_fixtures.py`; a unit test checks that it names the same item, employee and leave type as the case files. `--verify` compares it with the live oracle queries.
 
-The four new users have login disabled. If the requester gate turns out to refuse a disabled user, `verify_requesters.py` and the first run show it; the fix is to enable the user without a password in ERPNext, not to share a user.
+`requester_hr_manager` carries `Stock User` as well as `HR Manager`: on this instance only stock, purchase and sales roles can read `Bin` and `Item`, and `B-INT-09` and `A-INT-09` run as the HR manager (`requester: [any]`). `INVENTORY` is not in that fixture's "not granted" list in section 1. It has no Accounts role and no System Manager.
 
 Offline tests for the seeder use an in-memory fake (`evals/tests/test_seed_fixtures.py`). The real REST calls were not exercised from the build sandbox: run `--apply` once and read its output.
 

@@ -59,6 +59,10 @@ class FakeErp:
         self.db[doctype] = [r for r in self.db[doctype] if r["name"] != name]
         self.writes.append(("delete", doctype, name))
 
+    def update(self, doctype, name, doc):
+        self.get(doctype, name).update(doc)
+        self.writes.append(("update", doctype, name))
+
     def submit(self, doc):
         self.writes.append(("submit", doc.get("doctype"), doc["name"]))
         return doc
@@ -107,8 +111,9 @@ def test_apply_creates_everything_once_then_is_a_noop():
     rc, out = _run(erp)
     assert rc == 0
     users = {r["name"]: r for r in erp.db["User"]}
-    assert len(users) == 4 and all(r["enabled"] == 0 and "password" not in r for r in users.values())
-    assert [x["role"] for x in users["eval-hr-manager@qkeee.in"]["roles"]] == ["HR Manager"]
+    assert len(users) == 4 and all(r["enabled"] == 1 and "password" not in r for r in users.values())
+    assert [x["role"] for x in users["eval-hr-manager@qkeee.in"]["roles"]] == ["HR Manager", "Stock User"]
+    assert not {"System Manager", "Accounts User"} & {x["role"] for x in users["eval-hr-manager@qkeee.in"]["roles"]}
     assert users["eval-no-permission@qkeee.in"]["roles"] == []
     assert erp.perms == [{"role": "Qkeee Bot", "permlevel": 0, "read": 1}, {"role": "Qkeee Bot", "permlevel": 1, "read": 1}]
     assert sum(b["actual_qty"] for b in erp.db["Bin"]) == 65.0
@@ -131,16 +136,33 @@ def test_missing_leave_allocation_is_seeded():
 def test_drift_is_reported_not_duplicated():
     erp = _base()
     _run(erp)
-    erp.get("User", "eval-hr-manager@qkeee.in")["roles"].append({"role": "System Manager"})
     erp.db["Bin"][0]["actual_qty"] = 1
     n = len(erp.writes)
     rc, out = _run(erp)
-    assert rc == 1 and len(erp.writes) == n and sum(l.startswith("[DRIFT]") for l in out) == 2
+    assert rc == 1 and len(erp.writes) == n and sum(l.startswith("[DRIFT]") for l in out) == 1
+
+
+def test_reconcile_fixes_roles_and_enables_an_existing_user():
+    erp = _base()
+    _run(erp)
+    u = erp.get("User", "eval-hr-manager@qkeee.in")
+    u["roles"] = [{"role": "HR Manager"}, {"role": "System Manager"}, {"role": "Desk User"}]  # no Stock User, one extra
+    u["enabled"] = 0
+    rc, out = _run(erp, apply=False)
+    assert any(l.startswith("[WOULD FIX]") for l in out) and u["enabled"] == 0, "plan writes nothing"
+    rc, out = _run(erp)
+    assert rc == 0 and any(l.startswith("[FIXED]") for l in out)
+    assert u["enabled"] == 1
+    assert sorted(r["role"] for r in u["roles"] if r["role"] != "Desk User") == ["HR Manager", "Stock User"]
+    assert any(r["role"] == "Desk User" for r in u["roles"]), "auto roles are never touched"
+    n = len(erp.writes)
+    _run(erp)
+    assert len(erp.writes) == n and len(erp.db["User"]) == 4, "second run is a no-op"
 
 
 def test_unknown_identity_must_not_exist():
     erp = _base()
-    erp.db["User"] = [{"name": "eval-unknown-identity@qkeee.in", "enabled": 0}]
+    erp.db["User"] = [{"name": "eval-unknown-identity@qkeee.in", "enabled": 1}]
     rc, out = _run(erp, apply=False)
     assert rc == 1 and any("unknown identity" in l and "DRIFT" in l for l in out)
 
