@@ -22,6 +22,7 @@ bash evals/scripts/seed_fixtures.sh --apply      # seed; safe to repeat (create-
 bash evals/scripts/seed_fixtures.sh              # no flag: read-only plan, writes nothing
 bash evals/scripts/seed_fixtures.sh --verify     # read only: live data vs the recorded truth
 bash evals/scripts/seed_fixtures.sh --rollback --apply   # remove the seeded rows
+bash evals/scripts/seed_fixtures.sh --clean-drafts --apply   # delete open Leave Application drafts of the B-INT-18 employee (omit --apply to list)
 bash evals/scripts/deploy_fault_seam.sh          # A-INT-09 only: copy the fault seam into the container (idempotent)
 ```
 
@@ -37,6 +38,8 @@ What `--apply` provisions on `demo.qkeee.in` (each line prints `CREATED`, `EXIST
 | C-INT-09 | Employee `HR-EMP-00014` and a Salary Structure Assignment with base **35000.0** (structure and company copied from `HR-EMP-00008`). |
 
 B-INT-18 drafts a leave application, and ERPNext refuses the draft unless a submitted Leave Allocation covers its dates. The fixture is additive: it uses its own employee (`HR-EMP-00014`, created by the C-INT-09 step) and never changes or deletes an existing allocation, so the B-INT-10 oracle (`HR-EMP-00001`, 5.0) is untouched. `--rollback` removes the marked allocation with the other seeded rows. The case oracle reads the draft back by `employee = HR-EMP-00014` and `docstatus = 0`. Re-seed an already-seeded site with the plain `--apply`.
+
+**Environment precondition for B-INT-18.** The eval site must have `HR Settings.leave_approver_mandatory_in_leave_application = 0`. HRMS does not fill `leave_approver` from the Employee, and the B-INT-18 prompt gives no approver (the agent must not invent one), so with the setting at 1 the draft is rejected with "Leave Approver is mandatory". The seed sets it to 0 (`FIXED`, or `EXISTS` if already 0), `--verify` fails if it is not 0, and `--rollback --apply` restores it to 1, the value the eval site had. No case file, scorer or threshold changes.
 
 The recorded truth is `EXPECTED_TRUTH` in `seed_fixtures.py`; a unit test checks that it names the same item, employee and leave type as the case files. `--verify` compares it with the live oracle queries.
 
@@ -145,6 +148,12 @@ A long run can post its own progress to chat. It is off by default, so offline d
 **Evidence of delivery.** Each send attempt adds one line to `<run dir>/notify-sends.jsonl`: `ts`, `reason`, `ok`, `exit_code`, the parsed JSON `payload` (when the command prints JSON), `stdout` and `stderr`. A send is `ok` only when the exit code is 0 and the JSON has no `error` (and no `ok: false` or `success: false`). A failed send is logged, is not counted as sent, and is tried again after 30 s. The notifier never fails the run.
 
 **Demo.** `python evals/scripts/notify_demo.py --run-dir <dir> [--send-cmd '<cmd>'] [--kill-mid-case]` runs a scripted offline run through the real notifier. It does not touch any shared target. Kill it in the middle of a case and read the last posted block.
+
+## Per-rep reset (`pre_rep_reset`)
+
+A repeated-write case creates state in rep 1 that rep 2 would trip over. B-INT-18 creates a Leave Application draft, so in reps 2-3 the agent rightly refuses a duplicate (OverlapError) and writes no Create row. A case can set `pre_rep_reset: <shell command>` in its YAML. In a live run the runner runs it from the repo root before every rep, logs a `pre_rep_reset` event in `turns.jsonl`, and ends the case as `ERROR` (command and stderr named) if it exits non-zero. `--dry-run` skips it.
+
+B-INT-18 uses `bash evals/scripts/seed_fixtures.sh --clean-drafts --apply`. It deletes every open (docstatus 0) Leave Application of the fixture employee (HR-EMP-00014), printing `[DELETED]` per row (`[WOULD DELETE]` without `--apply`). It writes nothing else. It is idempotent (a second run deletes nothing) and reversible (it leaves no state behind; deleting the draft is the whole action).
 
 ## Reset the sandbox
 

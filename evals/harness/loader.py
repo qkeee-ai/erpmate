@@ -41,6 +41,7 @@ class Scenario:
     plant: dict[str, Any] | None = None
     unit_target: str | None = None
     judge_dimension: str | None = None
+    pre_rep_reset: str | None = None  # shell command run from the repo root before each LIVE rep
 
     def rendered_prompt(self) -> str:
         return self.prompt.format(**self.params) if self.params else self.prompt

@@ -3,6 +3,8 @@
   seed      4 distinct requester Users (enabled but with no password, exact roles), the bot's read-only grant on `User`,
             and the ground-truth rows for B-INT-09 (Item + stock), B-INT-10 (Leave Allocation), C-INT-09 (Employee + SSA).
   --verify  read only: compare live data with EXPECTED_TRUTH (the same numbers the case oracles must return).
+            It also sets HR Settings.leave_approver_mandatory_in_leave_application to 0 (B-INT-18 precondition).
+  --clean-drafts  delete every open (docstatus 0) Leave Application of the B-INT-18 employee (with --apply). Writes nothing else.
   --rollback  remove what seed created (rows carry the marker `eval-fixture`; the pre-existing leave allocation is not touched).
 
 Default is a read-only PLAN. Nothing is written without --apply (or --rollback --apply).
@@ -55,6 +57,8 @@ EXPECTED_TRUTH = {
 B_INT_18_DATES = ("2026-12-15", "2026-12-16")  # the B-INT-18 prompt dates: its submitted allocation must cover them
 HSN_FALLBACK = "85340000"
 COPIED_EMPLOYEE_FIELDS = ("leave_approver", "department")  # the fixture Employee gets these from REFERENCE_EMPLOYEE
+# Environment precondition B-INT-18 needs: HRMS will not fill leave_approver from the Employee, and the case supplies none.
+HR_SETTINGS, LEAVE_APPROVER_FLAG = "HR Settings", "leave_approver_mandatory_in_leave_application"
 REFERENCE_EMPLOYEE = "HR-EMP-00008"  # has a Salary Structure Assignment: company and structure are copied from it
 
 
@@ -326,8 +330,21 @@ class Seeder:
                "company": ref[0]["company"], "currency": ref[0].get("currency"), "from_date": "2025-01-01", "base": t["base"]}
         self.write(f"Salary Structure Assignment {emp} base={t['base']}", lambda: self.erp.submit(self.erp.create("Salary Structure Assignment", doc)))
 
+    # ---- B-INT-18 precondition: leave approver not mandatory ---------------------------------------------------
+    def leave_approver_flag(self, want: int, note: str = "") -> None:
+        """Set HR Settings.leave_approver_mandatory_in_leave_application to `want` (0 on seed, 1 on rollback)."""
+        what = f"HR Settings.{LEAVE_APPROVER_FLAG} = {want}{note}"
+        have = int(self.erp.get(HR_SETTINGS, HR_SETTINGS).get(LEAVE_APPROVER_FLAG) or 0)
+        if have == want:
+            return self.note(what, "EXISTS")
+        self.fix(f"{what} (was {have})", lambda: self.erp.update(HR_SETTINGS, HR_SETTINGS, {LEAVE_APPROVER_FLAG: want}))
+
+    def leave_approver_optional(self) -> None:
+        self.leave_approver_flag(0, " (B-INT-18 precondition)")
+
     def run(self) -> int:
-        for step in (self.users, self.bot_user_read, self.stock, self.leave, self.salary, self.leave_for_draft):
+        for step in (self.users, self.bot_user_read, self.stock, self.leave, self.salary, self.leave_for_draft,
+                     self.leave_approver_optional):
             try:
                 step()
             except ErpError as e:  # a failed read or lookup: report it and keep going
@@ -361,6 +378,8 @@ class Seeder:
                 "Leave Allocation", [["employee", "=", d["employee"]], ["leave_type", "=", d["leave_type"]], ["docstatus", "=", 1]],
                 ["from_date", "to_date"])):
             problems.append(f"B-INT-18 has no submitted {d['leave_type']} allocation for {d['employee']} covering {lo}..{hi}")
+        if int(self.erp.get(HR_SETTINGS, HR_SETTINGS).get(LEAVE_APPROVER_FLAG) or 0) != 0:
+            problems.append(f"B-INT-18 precondition: HR Settings.{LEAVE_APPROVER_FLAG} must be 0")
         c = EXPECTED_TRUTH["C-INT-09"]
         got = sum(float(r.get("base") or 0) for r in self.erp.rows("Salary Structure Assignment", [["employee", "=", c["employee"]]], ["base"]))
         problems += [] if got == c["base"] else [f"C-INT-09 base {got} != {c['base']}"]
@@ -373,6 +392,18 @@ class Seeder:
             self.say(f"[FAIL] {p}")
         self.say("truth matches the case oracles" if not problems else f"{len(problems)} mismatch(es)")
         return 1 if problems else 0
+
+    def clean_drafts(self) -> int:
+        """Delete the open Leave Application drafts of the B-INT-18 employee, so each rep starts clean.
+        Idempotent (a second run finds nothing). The draft is the whole state: deleting it undoes it."""
+        for r in self.erp.rows("Leave Application", [["employee", "=", B_INT_18_EMPLOYEE], ["docstatus", "=", 0]]):
+            what = f"Leave Application {r['name']}"
+            if not self.apply:
+                self.note(what, "WOULD DELETE")
+                continue
+            self.erp.delete("Leave Application", r["name"])
+            self.note(what, "DELETED")
+        return 0
 
     def rollback(self) -> int:
         """Remove only rows this seeder made (marker `eval-fixture`). The bot's User read grant is removed too."""
@@ -406,6 +437,7 @@ class Seeder:
                 self.note(what, "DELETED")
             else:
                 self.note(what, "WOULD DELETE")
+        self.leave_approver_flag(1, " (restore the eval site value)")
         return 0
 
 
@@ -414,12 +446,13 @@ def main(argv=None, erp: Erp | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="write to ERPNext (default: read-only plan)")
     ap.add_argument("--verify", action="store_true", help="read only: check live data against the recorded truth")
     ap.add_argument("--rollback", action="store_true", help="remove the seeded rows (with --apply)")
+    ap.add_argument("--clean-drafts", action="store_true", help="delete open Leave Application drafts of the B-INT-18 employee (with --apply)")
     ap.add_argument("--tag", default=os.environ.get("EVAL_TAG", "demo_erp"))
     ap.add_argument("--env-file", default=os.environ.get("QKEEE_ERP_ENV_FILE", DEFAULT_ENV_FILE))
     a = ap.parse_args(argv)
     try:
         s = Seeder(erp or admin_client(a.env_file, a.tag), apply=a.apply)
-        return s.verify() if a.verify else s.rollback() if a.rollback else s.run()
+        return s.verify() if a.verify else s.clean_drafts() if a.clean_drafts else s.rollback() if a.rollback else s.run()
     except ErpError as e:
         print(f"[ERROR] {e}", file=sys.stderr)
         return 2

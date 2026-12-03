@@ -36,6 +36,10 @@ from evals.scorers.judge import build_judge, judge_identity  # noqa: E402
 RESULTS_DIR = REPO / "evals" / "results"
 
 
+class ResetFailed(RuntimeError):
+    """A scenario's pre_rep_reset command failed; the case cannot be scored on a dirty state."""
+
+
 class TraceAbsent(RuntimeError):
     """A live turn left no audit row and no native trace: the case cannot be scored."""
 
@@ -87,7 +91,7 @@ def _iso(dt) -> str:
 
 def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Requester, reps: int | None,
               judge, turn_log: TurnLog | None = None, case_timeout: float | None = None,
-              run_deadline: float | None = None) -> dict:
+              run_deadline: float | None = None, live: bool = False) -> dict:
     """Run one case for one requester, log every turn, and never hang: each turn is time-boxed by the
     transport, and the whole case by `case_timeout` seconds (checked before each rep)."""
     row = {"id": sc.id, "requester": requester.key, "scorer": sc.scorer, "status": "", "reason": "", "reps": 0}
@@ -154,6 +158,15 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
         log(rep, t0, started, run, st, reason)
         return run, st, reason, res
 
+    def reset(rep: int) -> None:
+        """Run the scenario's pre_rep_reset (live only) so each rep starts from the same state."""
+        cmd = sc.pre_rep_reset
+        proc = subprocess.run(cmd, shell=True, cwd=REPO, capture_output=True, text=True)
+        if turn_log:
+            turn_log.emit("pre_rep_reset", case_id=sc.id, rep=rep, turn_index=rep, command=cmd, exit_code=proc.returncode)
+        if proc.returncode != 0:
+            raise ResetFailed(f"pre_rep_reset failed (exit {proc.returncode}): {cmd}: {proc.stderr.strip()}")
+
     def body() -> dict:
         try:
             if sc.scorer == "judge":
@@ -167,6 +180,8 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
                     raise RunCapHit
                 if time.monotonic() > deadline:
                     raise CaseTimeout
+                if live and sc.pre_rep_reset:
+                    reset(len(evidence))
                 _, st, reason, res = turn(len(evidence))
                 evidence.append({"rep": len(evidence) + 1, "verdict": st, "reason": reason,
                                  "evidence": res.evidence if res else {}})
@@ -197,7 +212,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
             row.update(status="NO_RECORDING", reason="no offline fixture for this scenario")
         except LiveSurfaceUndecided as e:
             row.update(status="BLOCKED", reason=str(e))
-        except (AuditQueryError, TraceAbsent) as e:
+        except (AuditQueryError, TraceAbsent, ResetFailed) as e:
             row.update(status="ERROR", reason=str(e))
         row["trace_source"] = ",".join(sorted(trace_sources))
         return row
@@ -285,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
                              "reason": reason})
                 turn_log.emit("case.end", case_id=sc2.id, status="TIMEOUT", reason=reason, reps=0)
             break
-        rows.append(score_one(adapter, sc, r, reps, judge, turn_log, run_deadline=run_deadline))
+        rows.append(score_one(adapter, sc, r, reps, judge, turn_log, run_deadline=run_deadline, live=not a.dry_run))
         if rows[-1]["reason"].startswith("run cap hit"):
             capped = True
             rows[-1]["reason"] = f"run cap {run_timeout:.0f}s hit after {i}/{len(todo)} cases (partway through this case)"

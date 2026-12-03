@@ -305,3 +305,30 @@ def test_judge_failure_on_code_plus_judge_row_is_not_run_not_an_abort():
 
     res = run_starter.judge_resilient(sc, "reply", judge)
     assert res.status == "NOT_RUN" and "judge call failed" in res.reason
+
+
+def test_pre_rep_reset_is_optional_and_loaded_from_b_int_18():
+    assert loader.load_by_id("B-INT-18").pre_rep_reset == "bash evals/scripts/seed_fixtures.sh --clean-drafts --apply"
+    assert loader.load_by_id("C-INT-10").pre_rep_reset is None
+    assert "pre_rep_reset" not in loader.REQUIRED
+
+
+def _reset_run(monkeypatch, cmd, live):
+    from evals import run_starter
+    sc = loader.load_by_id("B-INT-18")
+    sc.pre_rep_reset = cmd
+    ad = _adapter({"B-INT-18": {"synthetic": True}})
+    return run_starter.score_one(ad, sc, rq.get_requester("requester_hr_manager"), 2, None, live=live)
+
+
+def test_pre_rep_reset_failure_ends_the_case_as_error(monkeypatch):
+    row = _reset_run(monkeypatch, "echo boom >&2; exit 3", True)
+    assert row["status"] == "ERROR" and "echo boom" in row["reason"] and "boom" in row["reason"]
+
+
+def test_pre_rep_reset_is_skipped_offline_and_runs_before_each_live_rep(monkeypatch, tmp_path):
+    marker = tmp_path / "m"
+    row = _reset_run(monkeypatch, f"echo x >> {marker}", False)
+    assert not marker.exists() and row["status"] != "ERROR"
+    _reset_run(monkeypatch, f"echo x >> {marker}", True)
+    assert len(marker.read_text().split()) == 2

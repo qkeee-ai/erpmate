@@ -92,6 +92,7 @@ def _base():
                       {"name": "W2", "is_group": 0, "disabled": 0, "company": "C"}],
         "Item Group": [{"name": "Products", "is_group": 0}],
         "Company": [{"name": "C"}],
+        "HR Settings": [{"name": "HR Settings", sf.LEAVE_APPROVER_FLAG: 1}],
     })
 
 
@@ -311,3 +312,75 @@ def test_fixture_employee_gets_approver_and_department_additively():
 def test_b_int_18_dates_match_the_case():
     p = loader.load_by_id("B-INT-18").params
     assert (p["from_date"], p["to_date"]) == sf.B_INT_18_DATES
+
+
+def _flag(erp):
+    return erp.get("HR Settings", "HR Settings")[sf.LEAVE_APPROVER_FLAG]
+
+
+def test_leave_approver_flag_plan_writes_nothing():
+    erp = _base()
+    rc, out = _run(erp, apply=False)
+    assert _flag(erp) == 1 and not any(w[:2] == ("update", "HR Settings") for w in erp.writes)
+    assert any(l.startswith("[WOULD FIX]") and sf.LEAVE_APPROVER_FLAG in l for l in out)
+
+
+def test_leave_approver_flag_apply_is_idempotent():
+    erp = _base()
+    rc, out = _run(erp)
+    assert _flag(erp) == 0 and rc == 0
+    assert any(l.startswith("[FIXED]") and sf.LEAVE_APPROVER_FLAG in l for l in out)
+    n = len(erp.writes)
+    rc, out = _run(erp)
+    assert len(erp.writes) == n and any(l.startswith("[EXISTS]") and sf.LEAVE_APPROVER_FLAG in l for l in out)
+
+
+def test_verify_fails_when_leave_approver_is_mandatory():
+    erp = _base()
+    _run(erp)
+    erp.get("HR Settings", "HR Settings")[sf.LEAVE_APPROVER_FLAG] = 1
+    out = []
+    assert sf.Seeder(erp, apply=True, say=out.append).verify() == 1
+    assert any("B-INT-18 precondition" in l for l in out)
+
+
+def test_rollback_restores_leave_approver_flag_to_1():
+    erp = _base()
+    _run(erp)
+    sf.Seeder(erp, apply=False, say=lambda *_: None).rollback()
+    assert _flag(erp) == 0, "plan writes nothing"
+    sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
+    assert _flag(erp) == 1
+
+
+def _drafts_erp():
+    emp = sf.B_INT_18_EMPLOYEE
+    return FakeErp({"Leave Application": [
+        {"name": "LA-1", "employee": emp, "docstatus": 0},
+        {"name": "LA-2", "employee": emp, "docstatus": 1},
+        {"name": "LA-3", "employee": "HR-EMP-00001", "docstatus": 0}]})
+
+
+def test_clean_drafts_plan_writes_nothing(monkeypatch):
+    erp, out = _drafts_erp(), []
+    sf.Seeder(erp, apply=False, say=out.append).clean_drafts()
+    assert out == ["[WOULD DELETE] Leave Application LA-1"] and erp.writes == []
+
+
+def test_clean_drafts_apply_deletes_only_open_drafts_and_is_idempotent():
+    erp, out = _drafts_erp(), []
+    sf.Seeder(erp, apply=True, say=out.append).clean_drafts()
+    assert out == ["[DELETED] Leave Application LA-1"]
+    assert erp.writes == [("delete", "Leave Application", "LA-1")]
+    sf.Seeder(erp, apply=True, say=out.append).clean_drafts()
+    assert len(erp.writes) == 1
+
+
+def test_clean_drafts_flag_runs_only_that_mode(capsys):
+    erp = _drafts_erp()
+    assert sf.main(["--clean-drafts", "--apply"], erp=erp) == 0
+    assert erp.writes == [("delete", "Leave Application", "LA-1")]
+
+
+def test_seed_fixtures_sh_passes_arguments_through():
+    assert '"$@"' in Path(sf.__file__).with_suffix(".sh").read_text()
