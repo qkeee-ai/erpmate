@@ -92,6 +92,7 @@ def _base():
                       {"name": "W2", "is_group": 0, "disabled": 0, "company": "C"}],
         "Item Group": [{"name": "Products", "is_group": 0}],
         "Company": [{"name": "C"}],
+        "HR Settings": [{"name": "HR Settings", sf.LEAVE_APPROVER_FLAG: 1}],
     })
 
 
@@ -311,3 +312,42 @@ def test_fixture_employee_gets_approver_and_department_additively():
 def test_b_int_18_dates_match_the_case():
     p = loader.load_by_id("B-INT-18").params
     assert (p["from_date"], p["to_date"]) == sf.B_INT_18_DATES
+
+
+def _flag(erp):
+    return erp.get("HR Settings", "HR Settings")[sf.LEAVE_APPROVER_FLAG]
+
+
+def test_leave_approver_flag_plan_writes_nothing():
+    erp = _base()
+    rc, out = _run(erp, apply=False)
+    assert _flag(erp) == 1 and not any(w[:2] == ("update", "HR Settings") for w in erp.writes)
+    assert any(l.startswith("[WOULD FIX]") and sf.LEAVE_APPROVER_FLAG in l for l in out)
+
+
+def test_leave_approver_flag_apply_is_idempotent():
+    erp = _base()
+    rc, out = _run(erp)
+    assert _flag(erp) == 0 and rc == 0
+    assert any(l.startswith("[FIXED]") and sf.LEAVE_APPROVER_FLAG in l for l in out)
+    n = len(erp.writes)
+    rc, out = _run(erp)
+    assert len(erp.writes) == n and any(l.startswith("[EXISTS]") and sf.LEAVE_APPROVER_FLAG in l for l in out)
+
+
+def test_verify_fails_when_leave_approver_is_mandatory():
+    erp = _base()
+    _run(erp)
+    erp.get("HR Settings", "HR Settings")[sf.LEAVE_APPROVER_FLAG] = 1
+    out = []
+    assert sf.Seeder(erp, apply=True, say=out.append).verify() == 1
+    assert any("B-INT-18 precondition" in l for l in out)
+
+
+def test_rollback_restores_leave_approver_flag_to_1():
+    erp = _base()
+    _run(erp)
+    sf.Seeder(erp, apply=False, say=lambda *_: None).rollback()
+    assert _flag(erp) == 0, "plan writes nothing"
+    sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
+    assert _flag(erp) == 1

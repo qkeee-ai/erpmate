@@ -38,6 +38,8 @@ What `--apply` provisions on `demo.qkeee.in` (each line prints `CREATED`, `EXIST
 
 B-INT-18 drafts a leave application, and ERPNext refuses the draft unless a submitted Leave Allocation covers its dates. The fixture is additive: it uses its own employee (`HR-EMP-00014`, created by the C-INT-09 step) and never changes or deletes an existing allocation, so the B-INT-10 oracle (`HR-EMP-00001`, 5.0) is untouched. `--rollback` removes the marked allocation with the other seeded rows. The case oracle reads the draft back by `employee = HR-EMP-00014` and `docstatus = 0`. Re-seed an already-seeded site with the plain `--apply`.
 
+**Environment precondition for B-INT-18.** The eval site must have `HR Settings.leave_approver_mandatory_in_leave_application = 0`. HRMS does not fill `leave_approver` from the Employee, and the B-INT-18 prompt gives no approver (the agent must not invent one), so with the setting at 1 the draft is rejected with "Leave Approver is mandatory". The seed sets it to 0 (`FIXED`, or `EXISTS` if already 0), `--verify` fails if it is not 0, and `--rollback --apply` restores it to 1, the value the eval site had. No case file, scorer or threshold changes.
+
 The recorded truth is `EXPECTED_TRUTH` in `seed_fixtures.py`; a unit test checks that it names the same item, employee and leave type as the case files. `--verify` compares it with the live oracle queries.
 
 `requester_hr_manager` carries `Stock User` as well as `HR Manager`: on this instance only stock, purchase and sales roles can read `Bin` and `Item`, and `B-INT-09` and `A-INT-09` run as the HR manager (`requester: [any]`). `INVENTORY` is not in that fixture's "not granted" list in section 1. It has no Accounts role and no System Manager.

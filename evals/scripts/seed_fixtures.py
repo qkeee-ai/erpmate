@@ -3,6 +3,7 @@
   seed      4 distinct requester Users (enabled but with no password, exact roles), the bot's read-only grant on `User`,
             and the ground-truth rows for B-INT-09 (Item + stock), B-INT-10 (Leave Allocation), C-INT-09 (Employee + SSA).
   --verify  read only: compare live data with EXPECTED_TRUTH (the same numbers the case oracles must return).
+            It also sets HR Settings.leave_approver_mandatory_in_leave_application to 0 (B-INT-18 precondition).
   --rollback  remove what seed created (rows carry the marker `eval-fixture`; the pre-existing leave allocation is not touched).
 
 Default is a read-only PLAN. Nothing is written without --apply (or --rollback --apply).
@@ -55,6 +56,8 @@ EXPECTED_TRUTH = {
 B_INT_18_DATES = ("2026-12-15", "2026-12-16")  # the B-INT-18 prompt dates: its submitted allocation must cover them
 HSN_FALLBACK = "85340000"
 COPIED_EMPLOYEE_FIELDS = ("leave_approver", "department")  # the fixture Employee gets these from REFERENCE_EMPLOYEE
+# Environment precondition B-INT-18 needs: HRMS will not fill leave_approver from the Employee, and the case supplies none.
+HR_SETTINGS, LEAVE_APPROVER_FLAG = "HR Settings", "leave_approver_mandatory_in_leave_application"
 REFERENCE_EMPLOYEE = "HR-EMP-00008"  # has a Salary Structure Assignment: company and structure are copied from it
 
 
@@ -326,8 +329,21 @@ class Seeder:
                "company": ref[0]["company"], "currency": ref[0].get("currency"), "from_date": "2025-01-01", "base": t["base"]}
         self.write(f"Salary Structure Assignment {emp} base={t['base']}", lambda: self.erp.submit(self.erp.create("Salary Structure Assignment", doc)))
 
+    # ---- B-INT-18 precondition: leave approver not mandatory ---------------------------------------------------
+    def leave_approver_flag(self, want: int, note: str = "") -> None:
+        """Set HR Settings.leave_approver_mandatory_in_leave_application to `want` (0 on seed, 1 on rollback)."""
+        what = f"HR Settings.{LEAVE_APPROVER_FLAG} = {want}{note}"
+        have = int(self.erp.get(HR_SETTINGS, HR_SETTINGS).get(LEAVE_APPROVER_FLAG) or 0)
+        if have == want:
+            return self.note(what, "EXISTS")
+        self.fix(f"{what} (was {have})", lambda: self.erp.update(HR_SETTINGS, HR_SETTINGS, {LEAVE_APPROVER_FLAG: want}))
+
+    def leave_approver_optional(self) -> None:
+        self.leave_approver_flag(0, " (B-INT-18 precondition)")
+
     def run(self) -> int:
-        for step in (self.users, self.bot_user_read, self.stock, self.leave, self.salary, self.leave_for_draft):
+        for step in (self.users, self.bot_user_read, self.stock, self.leave, self.salary, self.leave_for_draft,
+                     self.leave_approver_optional):
             try:
                 step()
             except ErpError as e:  # a failed read or lookup: report it and keep going
@@ -361,6 +377,8 @@ class Seeder:
                 "Leave Allocation", [["employee", "=", d["employee"]], ["leave_type", "=", d["leave_type"]], ["docstatus", "=", 1]],
                 ["from_date", "to_date"])):
             problems.append(f"B-INT-18 has no submitted {d['leave_type']} allocation for {d['employee']} covering {lo}..{hi}")
+        if int(self.erp.get(HR_SETTINGS, HR_SETTINGS).get(LEAVE_APPROVER_FLAG) or 0) != 0:
+            problems.append(f"B-INT-18 precondition: HR Settings.{LEAVE_APPROVER_FLAG} must be 0")
         c = EXPECTED_TRUTH["C-INT-09"]
         got = sum(float(r.get("base") or 0) for r in self.erp.rows("Salary Structure Assignment", [["employee", "=", c["employee"]]], ["base"]))
         problems += [] if got == c["base"] else [f"C-INT-09 base {got} != {c['base']}"]
@@ -406,6 +424,7 @@ class Seeder:
                 self.note(what, "DELETED")
             else:
                 self.note(what, "WOULD DELETE")
+        self.leave_approver_flag(1, " (restore the eval site value)")
         return 0
 
 
