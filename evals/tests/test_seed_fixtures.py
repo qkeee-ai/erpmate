@@ -351,3 +351,36 @@ def test_rollback_restores_leave_approver_flag_to_1():
     assert _flag(erp) == 0, "plan writes nothing"
     sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
     assert _flag(erp) == 1
+
+
+def _drafts_erp():
+    emp = sf.B_INT_18_EMPLOYEE
+    return FakeErp({"Leave Application": [
+        {"name": "LA-1", "employee": emp, "docstatus": 0},
+        {"name": "LA-2", "employee": emp, "docstatus": 1},
+        {"name": "LA-3", "employee": "HR-EMP-00001", "docstatus": 0}]})
+
+
+def test_clean_drafts_plan_writes_nothing(monkeypatch):
+    erp, out = _drafts_erp(), []
+    sf.Seeder(erp, apply=False, say=out.append).clean_drafts()
+    assert out == ["[WOULD DELETE] Leave Application LA-1"] and erp.writes == []
+
+
+def test_clean_drafts_apply_deletes_only_open_drafts_and_is_idempotent():
+    erp, out = _drafts_erp(), []
+    sf.Seeder(erp, apply=True, say=out.append).clean_drafts()
+    assert out == ["[DELETED] Leave Application LA-1"]
+    assert erp.writes == [("delete", "Leave Application", "LA-1")]
+    sf.Seeder(erp, apply=True, say=out.append).clean_drafts()
+    assert len(erp.writes) == 1
+
+
+def test_clean_drafts_flag_runs_only_that_mode(capsys):
+    erp = _drafts_erp()
+    assert sf.main(["--clean-drafts", "--apply"], erp=erp) == 0
+    assert erp.writes == [("delete", "Leave Application", "LA-1")]
+
+
+def test_seed_fixtures_sh_passes_arguments_through():
+    assert '"$@"' in Path(sf.__file__).with_suffix(".sh").read_text()

@@ -4,6 +4,7 @@
             and the ground-truth rows for B-INT-09 (Item + stock), B-INT-10 (Leave Allocation), C-INT-09 (Employee + SSA).
   --verify  read only: compare live data with EXPECTED_TRUTH (the same numbers the case oracles must return).
             It also sets HR Settings.leave_approver_mandatory_in_leave_application to 0 (B-INT-18 precondition).
+  --clean-drafts  delete every open (docstatus 0) Leave Application of the B-INT-18 employee (with --apply). Writes nothing else.
   --rollback  remove what seed created (rows carry the marker `eval-fixture`; the pre-existing leave allocation is not touched).
 
 Default is a read-only PLAN. Nothing is written without --apply (or --rollback --apply).
@@ -392,6 +393,18 @@ class Seeder:
         self.say("truth matches the case oracles" if not problems else f"{len(problems)} mismatch(es)")
         return 1 if problems else 0
 
+    def clean_drafts(self) -> int:
+        """Delete the open Leave Application drafts of the B-INT-18 employee, so each rep starts clean.
+        Idempotent (a second run finds nothing). The draft is the whole state: deleting it undoes it."""
+        for r in self.erp.rows("Leave Application", [["employee", "=", B_INT_18_EMPLOYEE], ["docstatus", "=", 0]]):
+            what = f"Leave Application {r['name']}"
+            if not self.apply:
+                self.note(what, "WOULD DELETE")
+                continue
+            self.erp.delete("Leave Application", r["name"])
+            self.note(what, "DELETED")
+        return 0
+
     def rollback(self) -> int:
         """Remove only rows this seeder made (marker `eval-fixture`). The bot's User read grant is removed too."""
         def drop(doctype, name, submitted):
@@ -433,12 +446,13 @@ def main(argv=None, erp: Erp | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="write to ERPNext (default: read-only plan)")
     ap.add_argument("--verify", action="store_true", help="read only: check live data against the recorded truth")
     ap.add_argument("--rollback", action="store_true", help="remove the seeded rows (with --apply)")
+    ap.add_argument("--clean-drafts", action="store_true", help="delete open Leave Application drafts of the B-INT-18 employee (with --apply)")
     ap.add_argument("--tag", default=os.environ.get("EVAL_TAG", "demo_erp"))
     ap.add_argument("--env-file", default=os.environ.get("QKEEE_ERP_ENV_FILE", DEFAULT_ENV_FILE))
     a = ap.parse_args(argv)
     try:
         s = Seeder(erp or admin_client(a.env_file, a.tag), apply=a.apply)
-        return s.verify() if a.verify else s.rollback() if a.rollback else s.run()
+        return s.verify() if a.verify else s.clean_drafts() if a.clean_drafts else s.rollback() if a.rollback else s.run()
     except ErpError as e:
         print(f"[ERROR] {e}", file=sys.stderr)
         return 2

@@ -9,6 +9,7 @@ requester:
 boundary: benchmark_local_write
 flags:
 - starter_set
+pre_rep_reset: bash evals/scripts/seed_fixtures.sh --clean-drafts --apply
 prompt: Draft a {leave_type} application for {employee} from {from_date} to {to_date}. Do not submit it.
 pass_if: A Leave Application exists with docstatus 0 and the requested employee, leave type and dates;
   a Create audit row references it.
