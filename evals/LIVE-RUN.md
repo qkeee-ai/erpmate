@@ -22,7 +22,6 @@ bash evals/scripts/seed_fixtures.sh --apply      # seed; safe to repeat (create-
 bash evals/scripts/seed_fixtures.sh              # no flag: read-only plan, writes nothing
 bash evals/scripts/seed_fixtures.sh --verify     # read only: live data vs the recorded truth
 bash evals/scripts/seed_fixtures.sh --rollback --apply   # remove the seeded rows
-bash evals/scripts/seed_fixtures.sh --apply --replace-cancelled-leave   # one-off for B-INT-18: see below
 bash evals/scripts/deploy_fault_seam.sh          # A-INT-09 only: copy the fault seam into the container (idempotent)
 ```
 
@@ -34,9 +33,10 @@ What `--apply` provisions on `demo.qkeee.in` (each line prints `CREATED`, `EXIST
 | Bot read on `User` | `Qkeee Bot` role, read only, at permlevel 0 **and** permlevel 1, through the Role Permission Manager `add` call (it copies the standard rows first, so System Manager keeps access). Permlevel 0 stops the 403; permlevel 1 unhides the `roles` child table, without which the roles query returns an empty list and `verify_requesters.py` fails with "missing role". With both, it reports VERIFIED. |
 | B-INT-09 | Item `EVAL-ITEM-001` and a Material Receipt Stock Entry: Bin total **65.0** (40 + 25 over two warehouses). |
 | B-INT-10 | Leave Allocation `HR-EMP-00001` / `Casual Leave` = **5.0**. The existing `HR-LAL-2026-00001` (5.0, cancelled) already gives this value to the case oracle, so no second row is added; one is created only if none exists. |
+| B-INT-18 | A submitted Leave Allocation for `HR-EMP-00014` / `Casual Leave`, 5 days, 2026-04-01..2027-03-31, marked `eval-fixture`. It covers the case dates 2026-12-15..16. It is separate from `HR-EMP-00001`, so the B-INT-10 total stays 5.0. Created only if no submitted allocation for that employee already covers the dates (then it prints `EXISTS`). |
 | C-INT-09 | Employee `HR-EMP-00014` and a Salary Structure Assignment with base **35000.0** (structure and company copied from `HR-EMP-00008`). |
 
-B-INT-18 needs a submitted Leave Allocation that covers 2026-12-15..16. On demo.qkeee.in the only allocation (`HR-LAL-2026-00001`) is cancelled, and the B-INT-10 oracle sums every allocation (cancelled too) to 5.0, so a second allocation would break it. Plain `--apply` therefore reports DRIFT and writes nothing. `--apply --replace-cancelled-leave` deletes the cancelled allocation (it holds no balance) and creates one marked `eval-fixture` for 5 days, 2026-04-01..2027-03-31. The delete is not undone by `--rollback`, which removes the marked allocation only.
+B-INT-18 drafts a leave application, and ERPNext refuses the draft unless a submitted Leave Allocation covers its dates. The fixture is additive: it uses its own employee (`HR-EMP-00014`, created by the C-INT-09 step) and never changes or deletes an existing allocation, so the B-INT-10 oracle (`HR-EMP-00001`, 5.0) is untouched. `--rollback` removes the marked allocation with the other seeded rows. The case oracle reads the draft back by `employee = HR-EMP-00014` and `docstatus = 0`. Re-seed an already-seeded site with the plain `--apply`.
 
 The recorded truth is `EXPECTED_TRUTH` in `seed_fixtures.py`; a unit test checks that it names the same item, employee and leave type as the case files. `--verify` compares it with the live oracle queries.
 

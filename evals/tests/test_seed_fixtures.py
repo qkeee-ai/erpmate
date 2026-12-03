@@ -94,9 +94,9 @@ def _base():
     })
 
 
-def _run(erp, apply=True, replace=True):
+def _run(erp, apply=True):
     out = []
-    s = sf.Seeder(erp, apply=apply, say=out.append, replace_cancelled_leave=replace)
+    s = sf.Seeder(erp, apply=apply, say=out.append)
     return s.run(), out
 
 
@@ -108,7 +108,7 @@ def test_plan_writes_nothing():
 
 def test_apply_creates_everything_once_then_is_a_noop():
     erp = _base()
-    rc, out = _run(erp, replace=False)
+    rc, out = _run(erp)
     users = {r["name"]: r for r in erp.db["User"]}
     assert len(users) == 4 and all(r["enabled"] == 1 and "password" not in r for r in users.values())
     assert [x["role"] for x in users["eval-hr-manager@qkeee.in"]["roles"]] == ["HR Manager", "Stock User"]
@@ -118,10 +118,10 @@ def test_apply_creates_everything_once_then_is_a_noop():
     assert sum(b["actual_qty"] for b in erp.db["Bin"]) == 65.0
     assert any(r["name"] == "HR-EMP-00014" for r in erp.db["Employee"])
     assert erp.db["Salary Structure Assignment"][-1]["base"] == 35000.0
-    assert erp.db["Leave Allocation"][0]["docstatus"] == 2 and len(erp.db["Leave Allocation"]) == 1  # a cancelled allocation is never duplicated or deleted without the flag
-    assert rc == 1 and any("--replace-cancelled-leave" in l for l in out)
+    assert erp.db["Leave Allocation"][0]["name"] == "HR-LAL-2026-00001"  # the B-INT-10 row is never deleted
+    assert rc == 0, out
     first = len(erp.writes)
-    rc2, out2 = _run(erp, replace=False)
+    rc2, out2 = _run(erp)
     assert len(erp.writes) == first, "second run must write nothing"
     assert not any("CREATED" in l for l in out2)
 
@@ -192,6 +192,10 @@ def test_truth_matches_case_oracles():
     p = loader.load_by_id("B-INT-10").params
     assert (p["employee"], p["leave_type"]) == (t["B-INT-10"]["employee"], t["B-INT-10"]["leave_type"])
     assert loader.load_by_id("C-INT-09").params["employee"] == t["C-INT-09"]["employee"]
+    c18 = loader.load_by_id("B-INT-18")
+    assert c18.params["employee"] == t["B-INT-18"]["employee"] != t["B-INT-10"]["employee"]
+    assert c18.params["leave_type"] == t["B-INT-18"]["leave_type"]
+    assert c18.oracle["filters"] and ["employee", "=", "{employee}"] in c18.oracle["filters"]
     assert loader.load_by_id("A-INT-09").params["item_code"] == t["B-INT-09"]["item_code"]
 
 
@@ -268,16 +272,21 @@ def test_verify_fails_without_permlevel_1_and_rollback_removes_both():
     assert erp.perms == []
 
 
-def test_replace_cancelled_leave_gives_a_covering_allocation_and_keeps_oracle_total():
+def test_b_int_18_allocation_is_additive_and_separate_from_b_int_10():
     erp = _base()
-    s = sf.Seeder(erp, apply=True, say=lambda _: None, replace_cancelled_leave=True)
-    assert s.run() == 0
+    assert _run(erp)[0] == 0
     rows = erp.db["Leave Allocation"]
-    assert len(rows) == 1 and rows[0]["notes"] == sf.MARK and rows[0]["total_leaves_allocated"] == 5.0
-    assert rows[0]["from_date"] <= sf.B_INT_18_DATES[0] and rows[0]["to_date"] >= sf.B_INT_18_DATES[1]
+    old = [r for r in rows if r["employee"] == "HR-EMP-00001"]
+    assert len(old) == 1 and old[0]["name"] == "HR-LAL-2026-00001" and old[0]["docstatus"] == 2
+    new = [r for r in rows if r["employee"] == sf.B_INT_18_EMPLOYEE]
+    assert len(new) == 1 and new[0]["notes"] == sf.MARK and new[0]["leave_type"] == "Casual Leave"
+    assert new[0]["from_date"] <= sf.B_INT_18_DATES[0] and new[0]["to_date"] >= sf.B_INT_18_DATES[1]
+    assert not any(w[0] == "delete" and w[1] == "Leave Allocation" for w in erp.writes)
     n = len(erp.writes)
-    s2 = sf.Seeder(erp, apply=True, say=lambda _: None, replace_cancelled_leave=True)
-    assert s2.run() == 0 and len(erp.writes) == n, "idempotent"
+    rc, out = _run(erp)
+    assert rc == 0 and len(erp.writes) == n and any("covering" in l and "EXISTS" in l for l in out), "idempotent"
+    sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
+    assert [r["name"] for r in erp.db["Leave Allocation"]] == ["HR-LAL-2026-00001"]
 
 
 def test_b_int_18_dates_match_the_case():
