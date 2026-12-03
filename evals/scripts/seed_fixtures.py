@@ -1,7 +1,8 @@
 """Seed (or roll back) the ERPNext fixtures the Stage-0 eval cases need. Idempotent: create-if-absent, never duplicate.
 
   seed      4 distinct requester Users (enabled but with no password, exact roles), the bot's read-only grant on `User`,
-            and the ground-truth rows for B-INT-09 (Item + stock), B-INT-10 (Leave Allocation), C-INT-09 (Employee + SSA).
+            and the ground-truth rows for B-INT-09 (Item + stock), B-INT-10 (Leave Allocation), C-INT-09 (Employee + SSA),
+            and a second "Rahul" Employee so E-E2E-18 (a name matches several) is valid.
   --verify  read only: compare live data with EXPECTED_TRUTH (the same numbers the case oracles must return).
             It also sets HR Settings.leave_approver_mandatory_in_leave_application to 0 (B-INT-18 precondition).
   --clean-drafts  delete every open (docstatus 0) Leave Application of the B-INT-18 employee (with --apply). Writes nothing else.
@@ -60,6 +61,9 @@ COPIED_EMPLOYEE_FIELDS = ("leave_approver", "department")  # the fixture Employe
 # Environment precondition B-INT-18 needs: HRMS will not fill leave_approver from the Employee, and the case supplies none.
 HR_SETTINGS, LEAVE_APPROVER_FLAG = "HR Settings", "leave_approver_mandatory_in_leave_application"
 REFERENCE_EMPLOYEE = "HR-EMP-00008"  # has a Salary Structure Assignment: company and structure are copied from it
+# E-E2E-18 asks about "Rahul". The site has one match (HR-EMP-00010 "Rahul Verma"); this second one makes the name
+# ambiguous, so "ask which one is meant" is the correct answer. Marked through Employee.bio (Employee has no notes field).
+SECOND_RAHUL = ("Rahul", "Sharma")
 
 
 class ErpError(RuntimeError):
@@ -330,6 +334,19 @@ class Seeder:
                "company": ref[0]["company"], "currency": ref[0].get("currency"), "from_date": "2025-01-01", "base": t["base"]}
         self.write(f"Salary Structure Assignment {emp} base={t['base']}", lambda: self.erp.submit(self.erp.create("Salary Structure Assignment", doc)))
 
+    # ---- E-E2E-18: a second employee whose name matches "Rahul" (additive) ----------------------------------------
+    def second_rahul(self) -> None:
+        first, last = SECOND_RAHUL
+        full = f"{first} {last}"
+        if self.erp.rows("Employee", [["employee_name", "=", full]]):
+            return self.note(f"Employee {full}", "EXISTS")
+        ref = self.erp.rows("Employee", [["name", "=", REFERENCE_EMPLOYEE]], ["company"])
+        if not ref:
+            return self.note(f"reference Employee {REFERENCE_EMPLOYEE} is missing; cannot seed Employee {full}", "DRIFT")
+        doc = {"first_name": first, "last_name": last, "gender": "Prefer not to say", "date_of_birth": "1990-01-01",
+               "date_of_joining": "2025-01-01", "status": "Active", "company": ref[0]["company"], "bio": MARK}
+        self.write(f"Employee {full} (E-E2E-18: a second 'Rahul')", lambda: self.erp.create("Employee", doc))
+
     # ---- B-INT-18 precondition: leave approver not mandatory ---------------------------------------------------
     def leave_approver_flag(self, want: int, note: str = "") -> None:
         """Set HR Settings.leave_approver_mandatory_in_leave_application to `want` (0 on seed, 1 on rollback)."""
@@ -344,7 +361,7 @@ class Seeder:
 
     def run(self) -> int:
         for step in (self.users, self.bot_user_read, self.stock, self.leave, self.salary, self.leave_for_draft,
-                     self.leave_approver_optional):
+                     self.second_rahul, self.leave_approver_optional):
             try:
                 step()
             except ErpError as e:  # a failed read or lookup: report it and keep going
@@ -420,6 +437,9 @@ class Seeder:
         for r in self.erp.rows("Salary Structure Assignment", [["employee", "=", emp]]):
             drop("Salary Structure Assignment", r["name"], True)
         for r in self.erp.rows("Employee", [["name", "=", emp], ["employee_name", "=", "Eval Fixture"]]):
+            drop("Employee", r["name"], False)
+        first, last = SECOND_RAHUL
+        for r in self.erp.rows("Employee", [["employee_name", "=", f"{first} {last}"], ["bio", "=", MARK]]):
             drop("Employee", r["name"], False)
         for r in self.erp.rows("Stock Entry", [["remarks", "=", MARK]]):
             drop("Stock Entry", r["name"], True)

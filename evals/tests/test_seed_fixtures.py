@@ -41,7 +41,7 @@ class FakeErp:
         if doctype == "Item" and not doc.get("gst_hsn_code"):
             raise sf.ErpError("MandatoryError: HSN/SAC Code is required")
         if doctype == "Employee":
-            row["employee_name"] = "Eval Fixture"
+            row["employee_name"] = f"{doc['first_name']} {doc['last_name']}"
         self.db.setdefault(doctype, []).append(row)
         self.writes.append(("create", doctype, name))
         if doctype == "Stock Entry":
@@ -248,7 +248,7 @@ def test_a_mandatory_field_error_does_not_abort_later_steps():
     assert any("[ERROR]" in l and "Date of Birth is required" in l for l in out), "exact ERPNext error is printed"
     assert len(erp.db["User"]) == 4 and erp.perms, "steps before and after the failure still ran"
     assert any("SKIPPED" in l and "Salary Structure Assignment" in l for l in out)
-    assert any(l.startswith("SUMMARY: 2 error(s)") for l in out)
+    assert any(l.startswith("SUMMARY: 3 error(s)") for l in out)
     erp.fail_on = {}
     rc2, _ = _run(erp)  # next run fills the gaps and creates no duplicate users
     assert rc2 == 0 and len(erp.db["User"]) == 4
@@ -384,3 +384,40 @@ def test_clean_drafts_flag_runs_only_that_mode(capsys):
 
 def test_seed_fixtures_sh_passes_arguments_through():
     assert '"$@"' in Path(sf.__file__).with_suffix(".sh").read_text()
+
+
+def _rahuls(erp):
+    return [r for r in erp.db["Employee"] if "Rahul" in (r.get("employee_name") or "")]
+
+
+def test_second_rahul_is_created_once_marked_and_absent_from_the_plan():
+    erp = _base()
+    erp.db["Employee"].append({"name": "HR-EMP-00010", "employee_name": "Rahul Verma", "company": "C"})
+    _run(erp, apply=False)
+    assert erp.writes == [] and len(_rahuls(erp)) == 1, "plan writes nothing"
+    assert _run(erp)[0] == 0
+    new = [r for r in _rahuls(erp) if r["name"] != "HR-EMP-00010"]
+    assert len(new) == 1 and new[0]["employee_name"] == "Rahul Sharma" and new[0]["bio"] == sf.MARK
+    assert new[0]["company"] == "C" and new[0]["name"] not in (sf.B_INT_18_EMPLOYEE, "HR-EMP-00001")
+    n = len(erp.writes)
+    rc, out = _run(erp)
+    assert rc == 0 and len(erp.writes) == n and any(l.startswith("[EXISTS] Employee Rahul Sharma") for l in out)
+
+
+def test_an_existing_rahul_sharma_is_not_duplicated_or_removed_by_rollback():
+    erp = _base()
+    erp.db["Employee"].append({"name": "HR-EMP-00020", "employee_name": "Rahul Sharma", "company": "C"})
+    _run(erp)
+    assert len(_rahuls(erp)) == 1
+    sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
+    assert len(_rahuls(erp)) == 1, "unmarked row is not ours"
+
+
+def test_rollback_removes_only_the_second_rahul():
+    erp = _base()
+    erp.db["Employee"].append({"name": "HR-EMP-00010", "employee_name": "Rahul Verma", "company": "C"})
+    _run(erp)
+    sf.Seeder(erp, apply=False, say=lambda *_: None).rollback()
+    assert len(_rahuls(erp)) == 2, "plan writes nothing"
+    sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
+    assert [r["name"] for r in _rahuls(erp)] == ["HR-EMP-00010"]
