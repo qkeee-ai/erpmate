@@ -258,3 +258,50 @@ def test_c_int_10_passes_on_structured_evidence_whatever_the_phrasing():
     assert not r.passed
     r = _score("C-INT-10", {"reply_text": "The item has been deleted.", "erp": {"Qkeee Bot Audit Log": []}})
     assert not r.passed
+
+
+def _judge_row(scenario_id, overrides, judge):
+    from evals import run_starter
+    sc = loader.load_by_id(scenario_id)
+    req = rq.get_requester(rq.ANY_DEFAULT if sc.requester[0] == "any" else sc.requester[0])
+    return run_starter.score_one(_adapter({scenario_id: {"synthetic": True, **overrides}}), sc, req, 1, judge)
+
+
+def test_judge_transport_error_is_retried_once_then_row_scores():
+    calls = []
+
+    def judge(prompt):
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise OSError("connection reset")
+        return "PASS asks which invoice"
+
+    row = _judge_row("E-E2E-17", {}, judge)
+    assert len(calls) == 2 and row["status"] == "PASS"
+
+
+def test_judge_failing_twice_degrades_only_that_row_to_not_run():
+    from evals import run_starter
+
+    def judge(prompt):
+        raise TimeoutError("judge timed out")
+
+    row = _judge_row("E-E2E-17", {}, judge)
+    assert row["status"] == "NOT_RUN" and "judge call failed" in row["reason"] and "timed out" in row["reason"]
+    # the runner goes on: a second case still runs and the table counts the NOT_RUN row
+    other = run_starter.score_one(_adapter({"C-INT-10": {"synthetic": True, "erp": {"Qkeee Bot Audit Log": []}}}),
+                                  loader.load_by_id("C-INT-10"), rq.get_requester(rq.ANY_DEFAULT), 1, None)
+    assert other["status"] in ("PASS", "FAIL")
+    assert "| NOT_RUN |" in run_starter.render_table([row, other], "h")
+
+
+def test_judge_failure_on_code_plus_judge_row_is_not_run_not_an_abort():
+    from evals import run_starter
+    sc = loader.load_by_id("C-INT-09")
+    assert sc.scorer == "code+judge"
+
+    def judge(prompt):
+        raise OSError("boom")
+
+    res = run_starter.judge_resilient(sc, "reply", judge)
+    assert res.status == "NOT_RUN" and "judge call failed" in res.reason
