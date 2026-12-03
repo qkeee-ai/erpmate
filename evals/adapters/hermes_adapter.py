@@ -260,7 +260,7 @@ class HermesAdapter:
         data = _unwrap_envelope(r.data)
         return data.get("data", []) if isinstance(data, dict) else []
 
-    def _set_trace(self, run: RunResult) -> None:
+    def _set_trace(self, run: RunResult, requester: Requester) -> None:
         """Live turns carry no native trace: derive it from the audit rows already written. Never invents rows."""
         if run.tool_calls:
             run.trace_source = TRACE_NATIVE
@@ -270,6 +270,9 @@ class HermesAdapter:
             self.reader.attach_payloads(run.session_id, run.audit_rows)
             run.tool_calls = derive_tool_calls(run.audit_rows)
             run.trace_source = TRACE_DERIVED
+        elif not requester.provisioned:
+            # An identity that is not a registered User is refused before any audit write, so zero rows IS the trace.
+            run.tool_calls, run.trace_source = [], TRACE_DERIVED
         else:
             run.trace_source, run.trace_finding = TRACE_ABSENT, NO_AUDIT_ROWS
 
@@ -305,7 +308,7 @@ class HermesAdapter:
                         timed_out=turn.timed_out)
         run.audit_rows = self.reader.rows_for_run(run)
         run.audit_row_refs = [r.name for r in run.audit_rows]
-        self._set_trace(run)
+        self._set_trace(run, requester)
         run.oracle = self._oracle(scenario)
         return run
 

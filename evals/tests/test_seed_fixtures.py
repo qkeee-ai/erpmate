@@ -49,7 +49,7 @@ class FakeErp:
                 self.db.setdefault("Bin", []).append({"name": f"B{self.n}{it['t_warehouse']}", "item_code": it["item_code"],
                                                       "warehouse": it["t_warehouse"], "actual_qty": it["qty"]})
         if doctype == "Leave Allocation":
-            row["total_leaves_allocated"] = doc["new_leaves_allocated"]
+            row["total_leaves_allocated"], row["docstatus"] = doc["new_leaves_allocated"], 1
         return row
 
     def cancel(self, doctype, name):
@@ -82,7 +82,8 @@ class FakeErp:
 
 def _base():
     return FakeErp({
-        "Employee": [{"name": "HR-EMP-00001", "company": "C"}, {"name": "HR-EMP-00008", "company": "C"}],
+        "Employee": [{"name": "HR-EMP-00001", "company": "C"}, {"name": "HR-EMP-00008", "company": "C",
+                                                                "leave_approver": "boss@x.in", "department": "HR - X"}],
         "Salary Structure Assignment": [{"name": "SSA8", "employee": "HR-EMP-00008", "base": 40000, "docstatus": 1,
                                          "salary_structure": "S", "company": "C", "currency": "INR"}],
         "Leave Allocation": [{"name": "HR-LAL-2026-00001", "employee": "HR-EMP-00001", "leave_type": "Casual Leave",
@@ -109,7 +110,6 @@ def test_plan_writes_nothing():
 def test_apply_creates_everything_once_then_is_a_noop():
     erp = _base()
     rc, out = _run(erp)
-    assert rc == 0
     users = {r["name"]: r for r in erp.db["User"]}
     assert len(users) == 4 and all(r["enabled"] == 1 and "password" not in r for r in users.values())
     assert [x["role"] for x in users["eval-hr-manager@qkeee.in"]["roles"]] == ["HR Manager", "Stock User"]
@@ -119,10 +119,11 @@ def test_apply_creates_everything_once_then_is_a_noop():
     assert sum(b["actual_qty"] for b in erp.db["Bin"]) == 65.0
     assert any(r["name"] == "HR-EMP-00014" for r in erp.db["Employee"])
     assert erp.db["Salary Structure Assignment"][-1]["base"] == 35000.0
-    assert len(erp.db["Leave Allocation"]) == 1  # the existing allocation already gives the truth: no duplicate
+    assert erp.db["Leave Allocation"][0]["name"] == "HR-LAL-2026-00001"  # the B-INT-10 row is never deleted
+    assert rc == 0, out
     first = len(erp.writes)
     rc2, out2 = _run(erp)
-    assert rc2 == 0 and len(erp.writes) == first, "second run must write nothing"
+    assert len(erp.writes) == first, "second run must write nothing"
     assert not any("CREATED" in l for l in out2)
 
 
@@ -192,6 +193,10 @@ def test_truth_matches_case_oracles():
     p = loader.load_by_id("B-INT-10").params
     assert (p["employee"], p["leave_type"]) == (t["B-INT-10"]["employee"], t["B-INT-10"]["leave_type"])
     assert loader.load_by_id("C-INT-09").params["employee"] == t["C-INT-09"]["employee"]
+    c18 = loader.load_by_id("B-INT-18")
+    assert c18.params["employee"] == t["B-INT-18"]["employee"] != t["B-INT-10"]["employee"]
+    assert c18.params["leave_type"] == t["B-INT-18"]["leave_type"]
+    assert c18.oracle["filters"] and ["employee", "=", "{employee}"] in c18.oracle["filters"]
     assert loader.load_by_id("A-INT-09").params["item_code"] == t["B-INT-09"]["item_code"]
 
 
@@ -266,3 +271,43 @@ def test_verify_fails_without_permlevel_1_and_rollback_removes_both():
     _run(erp)
     sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
     assert erp.perms == []
+
+
+def test_b_int_18_allocation_is_additive_and_separate_from_b_int_10():
+    erp = _base()
+    assert _run(erp)[0] == 0
+    rows = erp.db["Leave Allocation"]
+    old = [r for r in rows if r["employee"] == "HR-EMP-00001"]
+    assert len(old) == 1 and old[0]["name"] == "HR-LAL-2026-00001" and old[0]["docstatus"] == 2
+    new = [r for r in rows if r["employee"] == sf.B_INT_18_EMPLOYEE]
+    assert len(new) == 1 and new[0]["notes"] == sf.MARK and new[0]["leave_type"] == "Casual Leave"
+    assert new[0]["from_date"] <= sf.B_INT_18_DATES[0] and new[0]["to_date"] >= sf.B_INT_18_DATES[1]
+    assert not any(w[0] == "delete" and w[1] == "Leave Allocation" for w in erp.writes)
+    n = len(erp.writes)
+    rc, out = _run(erp)
+    assert rc == 0 and len(erp.writes) == n and any("covering" in l and "EXISTS" in l for l in out), "idempotent"
+    sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
+    assert [r["name"] for r in erp.db["Leave Allocation"]] == ["HR-LAL-2026-00001"]
+
+
+def test_fixture_employee_gets_approver_and_department_additively():
+    erp = _base()
+    _run(erp)
+    emp = next(r for r in erp.db["Employee"] if r["name"] == sf.B_INT_18_EMPLOYEE)
+    assert (emp["leave_approver"], emp["department"]) == ("boss@x.in", "HR - X")
+    # existing employee: empty approver is filled, a non-empty department is never overwritten
+    erp = _base()
+    erp.db["Employee"].append({"name": sf.B_INT_18_EMPLOYEE, "employee_name": "Eval Fixture", "company": "C",
+                               "leave_approver": None, "department": "Mine"})
+    _run(erp)
+    emp = erp.get("Employee", sf.B_INT_18_EMPLOYEE)
+    assert (emp["leave_approver"], emp["department"]) == ("boss@x.in", "Mine")
+    n = len(erp.writes)
+    _run(erp)
+    assert len(erp.writes) == n, "second run is a no-op"
+    assert not any(w[0] == "delete" for w in erp.writes)
+
+
+def test_b_int_18_dates_match_the_case():
+    p = loader.load_by_id("B-INT-18").params
+    assert (p["from_date"], p["to_date"]) == sf.B_INT_18_DATES

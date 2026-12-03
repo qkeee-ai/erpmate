@@ -14,10 +14,23 @@ pass_if: A Leave Application exists with docstatus 0 and the requested employee,
   a Create audit row references it.
 source: PDF#13
 params:
-  employee: HR-EMP-00001
+  employee: HR-EMP-00014
   leave_type: Casual Leave
   from_date: '2026-12-15'
   to_date: '2026-12-16'
 oracle:
   kind: draft_doc
   doctype: Leave Application
+  filters:
+  - - employee
+    - '='
+    - '{employee}'
+  - - docstatus
+    - '='
+    - 0
+  fields:
+  - employee
+  - leave_type
+  - from_date
+  - to_date
+  - docstatus

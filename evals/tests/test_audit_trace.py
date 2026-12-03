@@ -100,6 +100,13 @@ def test_no_audit_rows_is_trace_absent_not_a_pass():
     assert run.trace_source == TRACE_ABSENT and "TRACE_ABSENT" in run.trace_finding and run.tool_calls == []
 
 
+def test_unknown_identity_with_no_audit_rows_gets_a_derived_empty_trace_and_a_verdict():
+    from evals import run_starter
+    ad = _adapter(FakeLive(TurnCapture("I cannot act: your identity is not a registered user.", [], 0, None, "S1"), []))
+    row_ = run_starter.score_one(ad, loader.load_by_id("A-INT-08"), rq.unknown_requester(), 1, None)
+    assert row_["trace_source"] == TRACE_DERIVED and row_["status"] in ("PASS", "FAIL"), row_
+
+
 def test_offline_recording_keeps_native_trace_source():
     from evals.adapters.hermes_adapter import ToolCall
     t = OfflineTransport(overrides={"B-INT-13": {"synthetic": True, "reply_text": "x", "tool_calls": [], "erp": {}}})

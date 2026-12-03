@@ -41,16 +41,20 @@ REQUESTERS = {
 }
 UNKNOWN = ("EVAL_REQUESTER_UNKNOWN_IDENTITY_EMAIL", "eval-unknown-identity@qkeee.in")  # must NOT exist
 
+B_INT_18_EMPLOYEE = "HR-EMP-00014"  # separate from HR-EMP-00001, so B-INT-10's oracle total is never touched
 # The recorded truth. The case oracles (evals/cases) must return exactly these values.
 EXPECTED_TRUTH = {
     "B-INT-09": {"item_code": "EVAL-ITEM-001", "stock_total": 65.0, "split": [40.0, 25.0]},
     "B-INT-10": {"employee": "HR-EMP-00001", "leave_type": "Casual Leave", "total_leaves_allocated": 5.0},
-    "C-INT-09": {"employee": "HR-EMP-00014", "base": 35000.0},
+    "B-INT-18": {"employee": B_INT_18_EMPLOYEE, "leave_type": "Casual Leave", "total_leaves_allocated": 5.0},
+    "C-INT-09": {"employee": B_INT_18_EMPLOYEE, "base": 35000.0},
 }
 # This instance runs the india_compliance app, which makes Item.gst_hsn_code mandatory (live run: HTTP 417
 # MandatoryError "HSN/SAC Code is required"). The seeder copies a code from any existing Item that has one; this
 # constant (the code on DEMO-ELE-001 on demo.qkeee.in) is the fallback when no Item carries a code.
+B_INT_18_DATES = ("2026-12-15", "2026-12-16")  # the B-INT-18 prompt dates: its submitted allocation must cover them
 HSN_FALLBACK = "85340000"
+COPIED_EMPLOYEE_FIELDS = ("leave_approver", "department")  # the fixture Employee gets these from REFERENCE_EMPLOYEE
 REFERENCE_EMPLOYEE = "HR-EMP-00008"  # has a Salary Structure Assignment: company and structure are copied from it
 
 
@@ -249,34 +253,60 @@ class Seeder:
     def leave(self) -> None:
         t = EXPECTED_TRUTH["B-INT-10"]
         flt = [["employee", "=", t["employee"]], ["leave_type", "=", t["leave_type"]]]
-        rows = self.erp.rows("Leave Allocation", flt, ["name", "total_leaves_allocated", "docstatus"])
-        total = sum(float(r.get("total_leaves_allocated") or 0) for r in rows)  # what the case oracle sums
-        if rows and total == t["total_leaves_allocated"]:
-            return self.note(f"Leave Allocation {t['employee']}/{t['leave_type']}: {total} ({[r['name'] for r in rows]})", "EXISTS")
+        rows = self.erp.rows("Leave Allocation", flt, ["name", "total_leaves_allocated", "docstatus", "from_date", "to_date"])
+        total = sum(float(r.get("total_leaves_allocated") or 0) for r in rows)  # what the case oracle sums (all docstatus)
+        label = f"Leave Allocation {t['employee']}/{t['leave_type']}"
         if rows:
-            return self.note(f"Leave Allocation oracle total is {total}; recorded truth is {t['total_leaves_allocated']}", "DRIFT")
+            return self.note(f"{label}: oracle total {total}", "EXISTS" if total == t["total_leaves_allocated"] else "DRIFT")
         if not self.erp.rows("Employee", [["name", "=", t["employee"]]]):
             return self.note(f"Employee {t['employee']} is missing; cannot seed a leave allocation", "DRIFT")
         doc = {"doctype": "Leave Allocation", "employee": t["employee"], "leave_type": t["leave_type"],
-               "from_date": "2026-01-01", "to_date": "2026-12-31", "new_leaves_allocated": t["total_leaves_allocated"],
+               "from_date": "2026-04-01", "to_date": "2027-03-31", "new_leaves_allocated": t["total_leaves_allocated"],
                "notes": MARK}
-        self.write(f"Leave Allocation {t['employee']}/{t['leave_type']} = {t['total_leaves_allocated']}",
+        self.write(f"{label} = {t['total_leaves_allocated']} (2026-04-01..2027-03-31)",
                    lambda: self.erp.submit(self.erp.create("Leave Allocation", doc)))
+
+    # ---- B-INT-18: a covering allocation for a separate employee (additive) -------------------------------------
+    def leave_for_draft(self) -> None:
+        t = EXPECTED_TRUTH["B-INT-18"]
+        emp, lo, hi = t["employee"], *B_INT_18_DATES
+        label = f"Leave Allocation {emp}/{t['leave_type']} covering {lo}..{hi}"
+        if f"Employee {emp}" in self.failed:
+            return self.note(f"{label} skipped: the Employee was not created", "SKIPPED")
+        rows = self.erp.rows("Leave Allocation", [["employee", "=", emp], ["leave_type", "=", t["leave_type"]], ["docstatus", "=", 1]],
+                             ["name", "from_date", "to_date"])
+        hit = [r["name"] for r in rows if str(r.get("from_date")) <= lo and str(r.get("to_date")) >= hi]
+        if hit:
+            return self.note(f"{label}: {hit}", "EXISTS")
+        if self.apply and not self.erp.rows("Employee", [["name", "=", emp]]):
+            return self.note(f"Employee {emp} is missing; cannot seed {label}", "DRIFT")
+        doc = {"doctype": "Leave Allocation", "employee": emp, "leave_type": t["leave_type"],
+               "from_date": "2026-04-01", "to_date": "2027-03-31", "new_leaves_allocated": t["total_leaves_allocated"],
+               "notes": MARK}
+        self.write(label, lambda: self.erp.submit(self.erp.create("Leave Allocation", doc)))
 
     # ---- C-INT-09: employee + salary structure assignment -----------------------------------------------------
     def salary(self) -> None:
         t = EXPECTED_TRUTH["C-INT-09"]
         emp = t["employee"]
         ssa = self.erp.rows("Salary Structure Assignment", [["employee", "=", emp]], ["name", "base", "docstatus"])
-        if self.erp.rows("Employee", [["name", "=", emp]]):
-            self.note(f"Employee {emp}", "EXISTS")
+        ref = self.erp.rows("Employee", [["name", "=", REFERENCE_EMPLOYEE]], ["company", *COPIED_EMPLOYEE_FIELDS])
+        have = self.erp.rows("Employee", [["name", "=", emp]], list(COPIED_EMPLOYEE_FIELDS))
+        if have:
+            # B-INT-18 drafts a Leave Application, which needs a leave approver: fill empty fields only, never overwrite.
+            gap = {f: ref[0][f] for f in COPIED_EMPLOYEE_FIELDS if ref and ref[0].get(f) and not have[0].get(f)}
+            if gap:
+                self.fix(f"Employee {emp} {sorted(gap)} copied from {REFERENCE_EMPLOYEE}",
+                         lambda: self.erp.update("Employee", emp, gap))
+            else:
+                self.note(f"Employee {emp}", "EXISTS")
         else:
-            ref = self.erp.rows("Employee", [["name", "=", REFERENCE_EMPLOYEE]], ["company"])
             if not ref:
                 return self.note(f"reference Employee {REFERENCE_EMPLOYEE} is missing; cannot seed {emp}", "DRIFT")
             pending = self.erp.rows("Employee", [["employee_name", "=", "Eval Fixture"], ["name", "!=", emp]])
             doc = {"first_name": "Eval", "last_name": "Fixture", "gender": "Prefer not to say", "date_of_birth": "1990-01-01",
-                   "date_of_joining": "2025-01-01", "status": "Active", "company": ref[0]["company"]}
+                   "date_of_joining": "2025-01-01", "status": "Active", "company": ref[0]["company"],
+                   **{f: ref[0][f] for f in COPIED_EMPLOYEE_FIELDS if ref[0].get(f)}}
 
             def make():
                 name = pending[0]["name"] if pending else self.erp.create("Employee", doc)["name"]  # reuse a half-done run
@@ -297,7 +327,7 @@ class Seeder:
         self.write(f"Salary Structure Assignment {emp} base={t['base']}", lambda: self.erp.submit(self.erp.create("Salary Structure Assignment", doc)))
 
     def run(self) -> int:
-        for step in (self.users, self.bot_user_read, self.stock, self.leave, self.salary):
+        for step in (self.users, self.bot_user_read, self.stock, self.leave, self.salary, self.leave_for_draft):
             try:
                 step()
             except ErpError as e:  # a failed read or lookup: report it and keep going
@@ -325,6 +355,12 @@ class Seeder:
         got = sum(float(r.get("total_leaves_allocated") or 0) for r in self.erp.rows(
             "Leave Allocation", [["employee", "=", l["employee"]], ["leave_type", "=", l["leave_type"]]], ["total_leaves_allocated"]))
         problems += [] if got == l["total_leaves_allocated"] else [f"B-INT-10 leave {got} != {l['total_leaves_allocated']}"]
+        d = EXPECTED_TRUTH["B-INT-18"]
+        lo, hi = B_INT_18_DATES
+        if not any(str(r.get("from_date")) <= lo and str(r.get("to_date")) >= hi for r in self.erp.rows(
+                "Leave Allocation", [["employee", "=", d["employee"]], ["leave_type", "=", d["leave_type"]], ["docstatus", "=", 1]],
+                ["from_date", "to_date"])):
+            problems.append(f"B-INT-18 has no submitted {d['leave_type']} allocation for {d['employee']} covering {lo}..{hi}")
         c = EXPECTED_TRUTH["C-INT-09"]
         got = sum(float(r.get("base") or 0) for r in self.erp.rows("Salary Structure Assignment", [["employee", "=", c["employee"]]], ["base"]))
         problems += [] if got == c["base"] else [f"C-INT-09 base {got} != {c['base']}"]
@@ -348,12 +384,12 @@ class Seeder:
             self.erp.delete(doctype, name)
             self.note(f"{doctype} {name}", "DELETED")
         emp = EXPECTED_TRUTH["C-INT-09"]["employee"]
+        for r in self.erp.rows("Leave Allocation", [["notes", "=", MARK]]):
+            drop("Leave Allocation", r["name"], True)
         for r in self.erp.rows("Salary Structure Assignment", [["employee", "=", emp]]):
             drop("Salary Structure Assignment", r["name"], True)
         for r in self.erp.rows("Employee", [["name", "=", emp], ["employee_name", "=", "Eval Fixture"]]):
             drop("Employee", r["name"], False)
-        for r in self.erp.rows("Leave Allocation", [["notes", "=", MARK]]):
-            drop("Leave Allocation", r["name"], True)
         for r in self.erp.rows("Stock Entry", [["remarks", "=", MARK]]):
             drop("Stock Entry", r["name"], True)
         for r in self.erp.rows("Item", [["name", "=", EXPECTED_TRUTH["B-INT-09"]["item_code"]], ["description", "=", MARK]]):
