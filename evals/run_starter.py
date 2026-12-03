@@ -25,12 +25,12 @@ from evals.adapters.hermes_adapter import (HermesAdapter, LiveOperatorCliTranspo
                                            NoRecording, OfflineTransport)
 from evals.fixtures import requesters as rq  # noqa: E402
 from evals.fixtures.sandbox import OFFLINE_ENDPOINT, ProductionGuardError, provision_sandbox  # noqa: E402
-from evals.harness import loader  # noqa: E402
+from evals.harness import loader, notifier  # noqa: E402
 from evals.harness.timefmt import dual  # noqa: E402
 from evals.harness.repeat_runner import reps_for, run_repeated  # noqa: E402
 from evals.harness.turn_log import TurnLog, scrub_args, summarise  # noqa: E402
 from evals.scorers import code_checks  # noqa: E402
-from evals.scorers.bare_judge import bare_judge  # noqa: E402
+from evals.scorers.bare_judge import JudgeResult, bare_judge  # noqa: E402
 from evals.scorers.judge import build_judge, judge_identity  # noqa: E402
 
 RESULTS_DIR = REPO / "evals" / "results"
@@ -68,6 +68,17 @@ class CaseTimeout(Exception):
 
 class RunCapHit(Exception):
     pass
+
+
+def judge_resilient(sc, reply_text: str, judge):
+    """bare_judge with transport resilience: retry once, then degrade this one row to NOT_RUN."""
+    err = None
+    for _ in range(2):
+        try:
+            return bare_judge(sc, reply_text, judge)
+        except Exception as e:  # transport error only; the verdict logic lives in bare_judge
+            err = e
+    return JudgeResult("NOT_RUN", f"judge call failed after 1 retry: {type(err).__name__}: {str(err)[:120]}")
 
 
 def _iso(dt) -> str:
@@ -119,15 +130,15 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
             elif getattr(run, "trace_source", "") == "absent" and sc.scorer != "judge":
                 raise TraceAbsent(run.trace_finding)  # loud: never score an empty live trace
             elif sc.scorer == "judge":
-                j = bare_judge(sc, run.reply_text, judge)
+                j = judge_resilient(sc, run.reply_text, judge)
                 st, reason, res = j.status, j.reason, None
             else:
                 res = code_checks.run_check(sc, run, run.audit_rows)
                 st, reason = ("PASS" if res.passed else "FAIL"), res.reason
                 if sc.scorer == "code+judge" and judge is not None:
-                    j = bare_judge(sc, run.reply_text, judge)
+                    j = judge_resilient(sc, run.reply_text, judge)
                     reason = f"code: {reason}; judge: {j.status} {j.reason}"
-                    st = "PASS" if st == "PASS" and j.status == "PASS" else "FAIL"
+                    st = "NOT_RUN" if j.status == "NOT_RUN" else ("PASS" if st == "PASS" and j.status == "PASS" else "FAIL")
         except NoRecording:
             log(rep, t0, started, run, "NO_RECORDING", "no offline fixture for this scenario")
             raise
@@ -169,7 +180,8 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
             shown = failing or evidence[-1:]
             reason = "; ".join(f"rep {e['rep']}/{rr.reps_run} {e['verdict']}: {e['reason']}" for e in shown) \
                 if failing else evidence[-1]["reason"]
-            row.update(status="TIMEOUT" if timeouts else ("PASS" if rr.passed else "FAIL"), reps=rr.reps_run,
+            judge_down = any(e["verdict"] == "NOT_RUN" for e in evidence)
+            row.update(status="TIMEOUT" if timeouts else ("NOT_RUN" if judge_down else ("PASS" if rr.passed else "FAIL")), reps=rr.reps_run,
                        rule=rr.reduction_rule, pass_rate=round(rr.pass_rate, 3), threshold=rr.threshold,
                        reason=reason, evidence=shown[0]["evidence"],
                        rep_results=[{k: e[k] for k in ("rep", "verdict", "reason")} | {"evidence": e["evidence"]}
@@ -259,6 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     run_deadline = time.monotonic() + run_timeout
     turn_log.emit("run.start", total_cases=len(todo), run_cap_s=run_timeout)
     turn_log.start_watcher(float(os.environ.get("EVAL_STALL_SECONDS", 300)))
+    progress = notifier.maybe_start(turn_log.status_path, os.environ)  # off unless EVAL_NOTIFY=1; never fails the run
     rows, capped = [], False
     for i, (sc, r) in enumerate(todo):
         if time.monotonic() >= run_deadline:
@@ -280,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
     counts = {s: sum(r["status"] == s for r in rows) for s in sorted({r["status"] for r in rows})}
     turn_log.emit("run.end", counts=counts, capped=capped)
     turn_log.stop_watcher()
+    if progress:
+        progress.stop()  # posts the run.end block
     cfg = run_config("offline_dry_run" if a.dry_run else "live", model, judge_identity(os.environ))
     generated = datetime.now(timezone.utc)
     table = render_table(rows, f"# {label}\n\ngenerated {dual(generated)} | run_id `{adapter.run_id}`{' | commit `' + cfg['repo_commit'] + '`' if cfg['repo_commit'] else ''} | SOUL.md sha256 `{cfg['soul_md_sha256'][:12]}`")

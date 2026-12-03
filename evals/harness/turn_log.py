@@ -56,6 +56,7 @@ class TurnLog:
         self._counts = {s: 0 for s in COUNTED}
         self._case_counts = {s: 0 for s in COUNTED}
         self._reps_done = 0
+        self._last_turn_ms: int | float | None = None
         self._done = 0
         self._case, self._rep = "", None
         self._last_tool = self._turn_tool = ""
@@ -97,6 +98,8 @@ class TurnLog:
         elif event == "turn.end":
             self._in_turn = False
             self._reps_done += 1
+            if isinstance(rec.get("wall_ms"), (int, float)):
+                self._last_turn_ms = rec["wall_ms"]
             if rec.get("status") in self._counts:
                 self._counts[rec["status"]] += 1
         elif event == "case.end":
@@ -140,6 +143,7 @@ class TurnLog:
                   "- rep verdicts: " + " ".join(f"{k}={v}" for k, v in self._counts.items()),
                   "- case counts: " + " ".join(f"{k}={v}" for k, v in self._case_counts.items()),
                   f"- last tool call: {self._last_tool or 'none'}",
+                  "- last turn duration: " + (f"{self._last_turn_ms / 1000:.1f}s" if self._last_turn_ms is not None else "none"),
                   f"- event age: {now - self._last_event:.0f}s"]
         tmp = self.status_path.with_name(".STATUS.md.tmp")
         tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
