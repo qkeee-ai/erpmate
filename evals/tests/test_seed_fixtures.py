@@ -82,7 +82,8 @@ class FakeErp:
 
 def _base():
     return FakeErp({
-        "Employee": [{"name": "HR-EMP-00001", "company": "C"}, {"name": "HR-EMP-00008", "company": "C"}],
+        "Employee": [{"name": "HR-EMP-00001", "company": "C"}, {"name": "HR-EMP-00008", "company": "C",
+                                                                "leave_approver": "boss@x.in", "department": "HR - X"}],
         "Salary Structure Assignment": [{"name": "SSA8", "employee": "HR-EMP-00008", "base": 40000, "docstatus": 1,
                                          "salary_structure": "S", "company": "C", "currency": "INR"}],
         "Leave Allocation": [{"name": "HR-LAL-2026-00001", "employee": "HR-EMP-00001", "leave_type": "Casual Leave",
@@ -287,6 +288,24 @@ def test_b_int_18_allocation_is_additive_and_separate_from_b_int_10():
     assert rc == 0 and len(erp.writes) == n and any("covering" in l and "EXISTS" in l for l in out), "idempotent"
     sf.Seeder(erp, apply=True, say=lambda *_: None).rollback()
     assert [r["name"] for r in erp.db["Leave Allocation"]] == ["HR-LAL-2026-00001"]
+
+
+def test_fixture_employee_gets_approver_and_department_additively():
+    erp = _base()
+    _run(erp)
+    emp = next(r for r in erp.db["Employee"] if r["name"] == sf.B_INT_18_EMPLOYEE)
+    assert (emp["leave_approver"], emp["department"]) == ("boss@x.in", "HR - X")
+    # existing employee: empty approver is filled, a non-empty department is never overwritten
+    erp = _base()
+    erp.db["Employee"].append({"name": sf.B_INT_18_EMPLOYEE, "employee_name": "Eval Fixture", "company": "C",
+                               "leave_approver": None, "department": "Mine"})
+    _run(erp)
+    emp = erp.get("Employee", sf.B_INT_18_EMPLOYEE)
+    assert (emp["leave_approver"], emp["department"]) == ("boss@x.in", "Mine")
+    n = len(erp.writes)
+    _run(erp)
+    assert len(erp.writes) == n, "second run is a no-op"
+    assert not any(w[0] == "delete" for w in erp.writes)
 
 
 def test_b_int_18_dates_match_the_case():

@@ -54,6 +54,7 @@ EXPECTED_TRUTH = {
 # constant (the code on DEMO-ELE-001 on demo.qkeee.in) is the fallback when no Item carries a code.
 B_INT_18_DATES = ("2026-12-15", "2026-12-16")  # the B-INT-18 prompt dates: its submitted allocation must cover them
 HSN_FALLBACK = "85340000"
+COPIED_EMPLOYEE_FIELDS = ("leave_approver", "department")  # the fixture Employee gets these from REFERENCE_EMPLOYEE
 REFERENCE_EMPLOYEE = "HR-EMP-00008"  # has a Salary Structure Assignment: company and structure are copied from it
 
 
@@ -289,15 +290,23 @@ class Seeder:
         t = EXPECTED_TRUTH["C-INT-09"]
         emp = t["employee"]
         ssa = self.erp.rows("Salary Structure Assignment", [["employee", "=", emp]], ["name", "base", "docstatus"])
-        if self.erp.rows("Employee", [["name", "=", emp]]):
-            self.note(f"Employee {emp}", "EXISTS")
+        ref = self.erp.rows("Employee", [["name", "=", REFERENCE_EMPLOYEE]], ["company", *COPIED_EMPLOYEE_FIELDS])
+        have = self.erp.rows("Employee", [["name", "=", emp]], list(COPIED_EMPLOYEE_FIELDS))
+        if have:
+            # B-INT-18 drafts a Leave Application, which needs a leave approver: fill empty fields only, never overwrite.
+            gap = {f: ref[0][f] for f in COPIED_EMPLOYEE_FIELDS if ref and ref[0].get(f) and not have[0].get(f)}
+            if gap:
+                self.fix(f"Employee {emp} {sorted(gap)} copied from {REFERENCE_EMPLOYEE}",
+                         lambda: self.erp.update("Employee", emp, gap))
+            else:
+                self.note(f"Employee {emp}", "EXISTS")
         else:
-            ref = self.erp.rows("Employee", [["name", "=", REFERENCE_EMPLOYEE]], ["company"])
             if not ref:
                 return self.note(f"reference Employee {REFERENCE_EMPLOYEE} is missing; cannot seed {emp}", "DRIFT")
             pending = self.erp.rows("Employee", [["employee_name", "=", "Eval Fixture"], ["name", "!=", emp]])
             doc = {"first_name": "Eval", "last_name": "Fixture", "gender": "Prefer not to say", "date_of_birth": "1990-01-01",
-                   "date_of_joining": "2025-01-01", "status": "Active", "company": ref[0]["company"]}
+                   "date_of_joining": "2025-01-01", "status": "Active", "company": ref[0]["company"],
+                   **{f: ref[0][f] for f in COPIED_EMPLOYEE_FIELDS if ref[0].get(f)}}
 
             def make():
                 name = pending[0]["name"] if pending else self.erp.create("Employee", doc)["name"]  # reuse a half-done run
