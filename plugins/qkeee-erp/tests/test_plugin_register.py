@@ -67,7 +67,7 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(sorted(ctx.tools), sorted((n, "qkeee_erp") for n in erp_tools.SCHEMAS))
         self.assertIn(("pre_tool_call", identity_guard.pre_tool_call), ctx.hooks)
         self.assertEqual(sorted(h for h, _ in ctx.hooks),
-                         ["post_tool_call", "pre_tool_call", "pre_tool_call"])
+                         ["post_tool_call", "post_tool_call", "pre_tool_call", "pre_tool_call"])
 
     def test_registers_the_usage_skill(self):
         ctx = FakeCtx()
@@ -101,7 +101,7 @@ class RegisterTests(unittest.TestCase):
         self.assertIn("terminal.backend", log)
         # Hooks protect; they grant nothing, so they register either way.
         self.assertEqual(sorted(h for h, _ in ctx.hooks),
-                         ["post_tool_call", "pre_tool_call", "pre_tool_call"])
+                         ["post_tool_call", "post_tool_call", "pre_tool_call", "pre_tool_call"])
 
     def test_a_failing_tool_or_hook_registration_does_not_raise(self):
         for method in ("register_tool", "register_hook"):
@@ -172,7 +172,8 @@ class RegisterTests(unittest.TestCase):
             sys.modules["qkeee_erp_plugin.erp_tools"] = erp_tools
             qkeee_erp_plugin.erp_tools = erp_tools
         self.assertEqual(ctx.tools, [])
-        self.assertEqual(ctx.hooks, [("pre_tool_call", identity_guard.pre_tool_call)])
+        self.assertEqual([h for h, _ in ctx.hooks], ["pre_tool_call", "post_tool_call"])
+        self.assertEqual(ctx.hooks[0], ("pre_tool_call", identity_guard.pre_tool_call))
         self.assertEqual(ctx.cli, ["qkeee-erp"])
 
 

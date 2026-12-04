@@ -261,8 +261,14 @@ class HermesAdapter:
         return data.get("data", []) if isinstance(data, dict) else []
 
     def _set_trace(self, run: RunResult, requester: Requester) -> None:
-        """Live turns carry no native trace: derive it from the audit rows already written. Never invents rows."""
-        if run.tool_calls:
+        """Live turns carry no ERP trace: derive it from the audit rows already written. Never invents rows.
+        Native bypass calls (terminal, curl, ... via EVAL_TOOL_CALL) are kept and appended to the derived ERP calls."""
+        native = run.tool_calls
+        if native and not (self.transport.live and run.audit_rows and not any(c.name.startswith("erp_") for c in native)):
+            run.trace_source = TRACE_NATIVE
+        elif native:
+            self.reader.attach_payloads(run.session_id, run.audit_rows)
+            run.tool_calls = derive_tool_calls(run.audit_rows) + native
             run.trace_source = TRACE_NATIVE
         elif not self.transport.live:
             run.trace_source = TRACE_NATIVE  # offline recording: an empty trace is the recording's own content

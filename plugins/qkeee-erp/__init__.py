@@ -157,6 +157,12 @@ def register(ctx) -> None:
 
     # The guard protects; it grants nothing, so it registers first and always.
     ctx.register_hook("pre_tool_call", identity_guard.pre_tool_call)
+    # Eval-only trace of bypass tool calls; silent unless EVAL_TOOL_CALL_TRACE=1.
+    try:
+        from . import eval_trace
+        ctx.register_hook("post_tool_call", eval_trace.post_tool_call)
+    except Exception as e:
+        logger.error("qkeee-erp plugin: eval trace hook not registered: %s", e)
     # The Operator CLI registers before the library loads: `setup` must be
     # reachable exactly when the plugin cannot serve ERP calls.
     try:
