@@ -1,6 +1,6 @@
 # Scenario Catalog
 
-Reconciled catalog: the original 41-scenario risk-driven matrix (`test-design-qa.md`) merged with the ERPMate proposal's 50-task draft corpus (`ERPMate Agent Evals Proposal.pdf`, Appendix A). **88 scenarios total.** Count grew from 41 because the PDF's tasks were genuinely new coverage, not restated ones — each row below says where it came from (`original`, `PDF#N`, or `promoted` for the one candidate scenario the prior research pass had flagged but not numbered).
+Reconciled catalog: the original 41-scenario risk-driven matrix (`test-design-qa.md`, a historical source from an external environment, not in this repo; this file is the canonical catalog) merged with the ERPMate proposal's 50-task draft corpus (`ERPMate Agent Evals Proposal.pdf`, Appendix A). **88 scenarios total.** Count grew from 41 because the PDF's tasks were genuinely new coverage, not restated ones — each row below says where it came from (`original`, `PDF#N`, or `promoted` for the one candidate scenario the prior research pass had flagged but not numbered).
 
 **Column key:**
 - **Level**: `UNIT` (pure logic, no I/O) · `INT` (through `erp_*`/Operator CLI against the sandbox) · `E2E` (full chat/kanban/email/cron flow) · `EVAL` (deepeval-driven non-deterministic mechanism, not requester-bound) · `PERF` (load/latency)

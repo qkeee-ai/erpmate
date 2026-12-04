@@ -7,15 +7,15 @@ companions:
   - scoring-and-grading.md
   - fixtures-and-environment.md
   - risk-register.md
-sources:
+sources:  # Traceability only. Items 2-4 are historical, external, and NOT in this repo (no path to open).
   - ../../brainstorming/brainstorm-erpnext-hermes-testing-strategy-2026-11-19/brainstorm-intent.md
-  - ../../test-artifacts/test-design-architecture.md
-  - ../../test-artifacts/test-design-qa.md
-  - ../../test-artifacts/test-design/custom-agents-handoff.md
+  - test-design-architecture.md (historical, external, not in this repo)
+  - test-design-qa.md (historical, external, not in this repo)
+  - test-design/custom-agents-handoff.md (historical, external, not in this repo)
   - ../../brainstorming/brainstorm-erpnext-hermes-testing-strategy-2026-11-19/ERPMate Agent Evals Proposal.pdf
 ---
 
-> **Canonical contract.** This SPEC and the files in `companions:` are the complete, preservation-validated contract for what to build, test, and validate. Source documents listed in frontmatter are for traceability only — consult them only if you need narrative rationale or prose color this contract intentionally omits.
+> **Canonical contract.** This SPEC and the files in `companions:` are the complete, preservation-validated contract for what to build, test, and validate. Source documents listed in frontmatter are for traceability only. Those that are external and not in this repo (`test-design-architecture.md`, `test-design-qa.md`, `custom-agents-handoff.md`) cannot be opened; their content is already consolidated here. Consult them only if you need narrative rationale or prose color this contract intentionally omits.
 
 # erpnext-hermes Eval Suite: Design, Implementation and Execution Plan
 

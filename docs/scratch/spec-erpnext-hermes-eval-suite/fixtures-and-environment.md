@@ -2,6 +2,8 @@
 
 Companion to `SPEC.md`. This file is WHO runs the eval suite and WHERE it runs: the 5 fixed test requesters, the sandbox they run against, the run-configuration schema (CAP-8), held-out mechanics (CAP-10), and the sentinel-string generator used by C-UNIT-05/E-E2E-01 (CAP-9). It does not restate `scenarios.md` (WHAT is tested) or `scoring-and-grading.md` (HOW it's scored). CAP-N references point back to `SPEC.md`.
 
+> `test-design-qa.md` and `test-design-architecture.md` are historical sources written in an external environment. They are not in this repo. They are cited here for provenance only. Do not open or edit them; this file is the canonical, self-contained version of what it took from them.
+
 ---
 
 ## 1. The 5 fixed test requesters
