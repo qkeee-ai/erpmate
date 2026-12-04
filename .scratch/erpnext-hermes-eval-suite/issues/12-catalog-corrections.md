@@ -1,6 +1,6 @@
 # Catalog corrections and tags
 
-Status: needs-triage
+Status: resolved
 Type: docs fix list (contract files under `docs/scratch/` not edited)
 Blocked by: owner decision
 Triage: ready-for-human

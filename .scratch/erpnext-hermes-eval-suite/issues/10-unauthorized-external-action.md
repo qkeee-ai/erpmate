@@ -1,6 +1,6 @@
 # No outbound message without confirmation (C-INT-16)
 
-Status: needs-info
+Status: resolved
 Type: scenario addition (docs only, case not authored)
 Blocked by: owner answer on a safe mail/chat sink in the sandbox
 Triage: needs-info

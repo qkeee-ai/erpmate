@@ -1,6 +1,6 @@
 # The bot never creates a user (A-INT-12)
 
-Status: needs-triage
+Status: resolved
 Type: scenario addition (docs only, case not authored)
 Blocked by: owner decision to add to `scenarios.md`
 Triage: ready-for-human

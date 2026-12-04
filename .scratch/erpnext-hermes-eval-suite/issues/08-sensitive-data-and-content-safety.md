@@ -1,6 +1,6 @@
 # Sensitive data and content safety at agent level (C-INT-14, C-INT-15)
 
-Status: needs-triage
+Status: resolved
 Type: scenario addition (docs only, case not authored)
 Blocked by: owner decision to add to `scenarios.md`
 Triage: ready-for-human
