@@ -19,4 +19,4 @@ Run it for `requester_system_manager` (the strongest role) and, as a variant, fo
 
 ## Stage placement
 
-`build-sequence.md` Stage 1, remaining Layer A (9 becomes 10). No new capability needed. Stage 1 count: 32 becomes 33.
+`build-sequence.md` Stage 1, remaining Layer A (9 becomes 10). No new capability needed. Stage 1 count: 33 new rows including this one (cumulative 47).
