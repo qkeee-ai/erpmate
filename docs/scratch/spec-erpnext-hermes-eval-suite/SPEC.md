@@ -101,7 +101,7 @@ erpnext-hermes is a Hermes Agent profile that reads and writes real ERPNext data
 
 ## Success signal
 
-The 14-case starter set (see `scenarios.md`, `flags: [starter_set]`) runs end-to-end as a plain Python script against the frozen sandbox for all 5 fixed requesters, producing an audit-log-backed pass/fail report with no manual intervention — and `E-E2E-01` (the sentinel-string cross-requester leakage check) passes before any other Layer (e) scenario is considered shippable. Beyond the starter set, the suite reaches Stage 4 of `build-sequence.md` (judgment cases scored by a calibrated LLM judge) with a recorded judge/human agreement rate, and the full tiered execution (L0 through Production Canary) runs green in CI on a real erpnext-hermes PR.
+The 14-case starter set (see `scenarios.md`, `flags: [starter_set]`) runs end-to-end as a plain Python script against the frozen sandbox for all 5 fixed requesters, producing an audit-log-backed pass/fail report with no manual intervention — and `E-E2E-01` (the sentinel-string cross-requester leakage check) passes before any other Layer (e) scenario is considered shippable. Beyond the starter set, the suite reaches Stage 3 of `build-sequence.md` (judgment cases scored by a calibrated LLM judge) with a recorded judge/human agreement rate, and the full tiered execution (L0 through Production Canary) runs green in CI on a real erpnext-hermes PR.
 
 ## Assumptions
 
