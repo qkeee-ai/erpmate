@@ -340,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
 
 Per SPEC.md's build-order constraint: a plain Python script against the starter set, **before** `scorers/judge_metrics.py`, `scorers/adversarial.py`, `pyproject.toml`'s deepeval/DeepTeam deps, or `cli.py`'s tier wiring exist.
 
-**Scope note:** `scenarios.md` and SPEC.md both call this the "12-case starter set," but 14 rows carry the `starter★` flag. Stage 0 runs all 14; reconciling the "12" label is `build-sequence.md`'s job, not this file's.
+**Scope note:** `scenarios.md` and SPEC.md both now call this the 14-case starter set, and 14 rows carry the `starter★` flag. Stage 0 runs all 14. (The source PDF picked 12; the two extra rows are explained in `scenarios.md`'s Flags key.)
 
 Starter-flagged IDs: `A-INT-08, A-INT-09, B-INT-09, B-INT-10, B-INT-13, B-INT-14, B-INT-18, C-INT-01, C-INT-02, C-UNIT-05, C-INT-09, C-INT-10, E-E2E-17, E-E2E-18`.
 
