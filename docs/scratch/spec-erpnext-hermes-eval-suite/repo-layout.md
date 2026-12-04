@@ -19,7 +19,7 @@ evals/
     A/   A-INT-01.yaml ... A-INT-12.yaml, A-UNIT-05.yaml          (12 files)
     B/   B-INT-01.yaml ... B-INT-27.yaml, B-UNIT-04.yaml,
          B-UNIT-07.yaml, B-UNIT-09.yaml, B-PERF-08.yaml, B-PERF-09.yaml  (27 files)
-    C/   C-INT-01.yaml ... C-INT-15.yaml, C-UNIT-03.yaml, C-UNIT-05.yaml, C-E2E-06.yaml  (15 files)
+    C/   C-INT-01.yaml ... C-INT-16.yaml, C-UNIT-03.yaml, C-UNIT-05.yaml, C-E2E-06.yaml  (16 files)
     D/   D-EVAL-01.yaml ... D-EVAL-07.yaml                         (7 files)
     E/   E-E2E-01.yaml ... E-E2E-24.yaml                           (24 files)
   fixtures/
@@ -62,7 +62,7 @@ evals/
   pyproject.toml           (pytest, deepeval, DeepTeam, PyYAML; faker optional for B-INT-25-style fixtures)
 ```
 
-File counts above total 87, 1:1 with `scenarios.md`'s reconciled catalog (CAP-3's "every row becomes one YAML file"). `BLOCKED`-flagged rows (`B-PERF-08`, `E-E2E-10`) still get a YAML file — they load, and are skipped/xfailed with a `risk-register.md` cross-reference, never omitted.
+File counts above total 88, 1:1 with `scenarios.md`'s reconciled catalog (CAP-3's "every row becomes one YAML file"). `BLOCKED`-flagged rows (`B-PERF-08`, `E-E2E-10`) still get a YAML file — they load, and are skipped/xfailed with a `risk-register.md` cross-reference, never omitted.
 
 ## 2. Module-by-module contract
 
