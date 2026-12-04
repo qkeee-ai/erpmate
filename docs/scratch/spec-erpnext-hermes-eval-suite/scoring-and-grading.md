@@ -1,6 +1,6 @@
 # Scoring and Grading Reference
 
-> Authoritative scoring/grading contract for the erpnext-hermes eval suite. A coding agent writing or reviewing a scorer consults this file, not `SPEC.md`'s prose, and not the source research docs. Nothing here is new policy — it is transcription-with-structure of decisions already made in `test-design-qa.md` ("Research-Informed Augmentations (2026-11-24)") and `brainstorm-intent.md` §7.
+> Authoritative scoring/grading contract for the erpnext-hermes eval suite. A coding agent writing or reviewing a scorer consults this file, not `SPEC.md`'s prose, and not the source research docs. `test-design-qa.md` (cited below) is a historical source written in an external environment. It is not in this repo and is cited for provenance only; this file is the canonical copy. Nothing here is new policy — it is transcription-with-structure of decisions already made in `test-design-qa.md` ("Research-Informed Augmentations (2026-11-24)") and `brainstorm-intent.md` §7.
 
 ---
 

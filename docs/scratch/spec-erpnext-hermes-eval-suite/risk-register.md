@@ -1,6 +1,6 @@
 # Risk Register
 
-> Faithful, compact restatement of the Risk Assessment in `../../test-artifacts/test-design-architecture.md` (§"Risk Assessment" and §"Risk Mitigation Plans"), re-keyed to the scenario IDs in `scenarios.md`. Scores and categories are not re-derived here — this is a reference, not a re-score. If a number in this file ever conflicts with `test-design-architecture.md`, that document wins; fix this file to match it.
+> Canonical risk reference for the eval suite. It restates the Risk Assessment and Risk Mitigation Plans of `test-design-architecture.md`, a historical source written in an external environment and not in this repo (provenance only), re-keyed to the scenario IDs in `scenarios.md`. Scores and categories are not re-derived here — this is a reference, not a re-score. This file is the authority for these numbers. If one needs to change, change it here.
 
 Status bands: **9 = BLOCK** · **6-8 = MITIGATE** · **4-5 = MONITOR** · **1-3 = DOCUMENT**.
 

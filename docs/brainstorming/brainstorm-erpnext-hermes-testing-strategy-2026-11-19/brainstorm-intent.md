@@ -84,6 +84,8 @@ No stronger alternative was identified given the CI/pytest/self-host constraints
 
 ## 6. External research inputs (2026-11-23/24)
 
+(`test-design-qa.md` and `test-design-architecture.md`, named below, are historical documents from an external environment. They are not in this repo. The adopted lessons now live in the eval-suite SPEC and its companions.)
+
 Two external sources were reviewed post-test-design and cross-checked against the five-layer architecture. Adopted lessons, folded into `test-design-qa.md`'s "Research-Informed Augmentations" section and `test-design-architecture.md`'s Architectural Improvements:
 
 **From a vendor-neutral eval-framework taxonomy** (sermakarevich article, `docs/hermes-eval/eval-x-article.txt`):

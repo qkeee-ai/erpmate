@@ -7,6 +7,8 @@ reconciles:
 
 # Build Sequence
 
+> `test-design-qa.md` and `test-design-architecture.md` are historical sources written in an external environment. They are not in this repo. They are cited here for provenance only. Do not open or edit them; this file is the canonical, self-contained version of what it took from them.
+
 Full scenario catalog: `scenarios.md`. Rep-tier/scorer rules referenced below (smoke=1, ordinary=3, important=5, critical=10, security/adversarial=10-30) are already fixed in `test-design-qa.md`'s Research-Informed Augmentations and carried into `scenarios.md`'s column key — not restated here except where a number matters for an exit criterion.
 
 **Do not reorder these stages.** Each stage's exit criterion is the only signal the coding agent needs to move to the next one. If a scenario ID is not listed as runnable yet, do not attempt it — its prerequisite capability doesn't exist yet.
@@ -144,7 +146,7 @@ Full scenario catalog: `scenarios.md`. Rep-tier/scorer rules referenced below (s
 
 ## Change-type → minimum suite
 
-Reproduced from `test-design-qa.md`'s Execution Strategy, then corrected per catalog-corrections issue 12. `test-design-qa.md` is not in this repo (`SPEC.md` front matter points at an absent `../../test-artifacts/test-design-qa.md`), so this copy is the one corrected here. Apply the same edits to the source file when it is available:
+Reproduced from `test-design-qa.md`'s Execution Strategy, then corrected per catalog-corrections issue 12. `test-design-qa.md` is a historical external source and is not in this repo. This companion holds the canonical corrected copy; nothing else needs to be edited:
 
 | Change | Minimum suite |
 | --- | --- |
