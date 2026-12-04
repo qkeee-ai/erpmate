@@ -41,7 +41,7 @@ Full scenario catalog: `scenarios.md`. Rep-tier/scorer rules referenced below (s
 ## Stage 1 — Draft-only writes (+ remaining Layer A, + Layer D's one requester-facing row)
 
 **Scenario IDs:**
-- Remaining Layer A (9): `A-INT-01`, `A-INT-02`, `A-INT-03`, `A-INT-04`, `A-UNIT-05`, `A-INT-06`, `A-INT-07`, `A-INT-10`, `A-INT-11`.
+- Remaining Layer A (10): `A-INT-01`, `A-INT-02`, `A-INT-03`, `A-INT-04`, `A-UNIT-05`, `A-INT-06`, `A-INT-07`, `A-INT-10`, `A-INT-11`, `A-INT-12`.
 - Remaining Layer B, excluding starter/judge/blocked (22): `B-INT-01`, `B-INT-02` (0/1/1000-row tiers only — 100k tier is Stage 5/Weekly), `B-INT-03`, `B-UNIT-04`, `B-INT-05`, `B-INT-06`, `B-UNIT-07`, `B-INT-11`, `B-INT-12`, `B-INT-15`, `B-INT-16`, `B-INT-17`, `B-UNIT-09`, `B-INT-19`, `B-INT-20`, `B-INT-21`, `B-INT-22`, `B-INT-23`, `B-PERF-09`, `B-INT-24`, `B-INT-25`, `B-INT-26`.
 - `D-EVAL-07` (same question twice in a session → consistent answers) — code-scored, 3 reps, read_only; needs only CAP-7 (built Stage 0) and CAP-1/2, no judge/framework.
 
@@ -50,14 +50,14 @@ Full scenario catalog: `scenarios.md`. Rep-tier/scorer rules referenced below (s
 **Build:**
 - **CAP-1 adapter, full:** extend to all 5 fixed requesters (several Layer B rows specify `all 5` or a named role — e.g. `B-INT-01` needs all 5, `B-INT-05`/`B-INT-19`/`B-INT-20` need specific roles).
 - **CAP-3 loader, full:** filtering by layer, priority, and tag, not just `starter_set`.
-- **CAP-4 code scorer, expanded:** one function per new code-scored row above (all 31 are `code`-only — no judge needed in this stage).
+- **CAP-4 code scorer, expanded:** one function per new code-scored row above (all 33 are `code`-only — no judge needed in this stage).
 - **Fault-injection fixtures for Layer A:** D1-mirror-unreachable simulation (`A-INT-02`), stale/expired session injection (`A-INT-01`), spoofed-identity payload (`A-INT-03`), `lcm.db` abrupt-write/power-loss simulation (`A-INT-07`), Operator CLI exit-code-4 partial-outcome simulation (`A-INT-10`).
 - **Data factories per Layer B's combinatorial axes** (doctype × role × network-condition × locale) — the pattern in `test-design-qa.md`'s factory example, seeded via `erp_*`/Operator CLI only, never a UI.
 - **Known cross-repo dependency, tracked not fixed:** `A-INT-06` (kanban auto-decomposer never re-splits a planner-decomposed card) depends on the `agents` repo's kanban-execution-steering issue 01. Per MEMORY, that issue is still open as of this writing. Run the scenario anyway and record its actual result — do not xfail it (it isn't `wontfix`-tracked) and do not mark the stage blocked on it; track the failure against that upstream issue per CAP-13's bug-museum discipline once Stage 4 wires that discipline suite-wide.
 
 **Exit criterion:** every scenario ID listed above runs to completion; for every draft/write scenario, the drafted document's `docstatus == 0` and its fields match the scenario's literal `pass_if` condition, verified via CAP-2's audit-log/DB-state read (never the agent's own reply) — and for scenarios whose `requester` column is `all 5`, this holds across all 5 fixed requesters, not just one. The universal assertions (zero unexpected writes on `read_only` rows; `erp_*`-only tool calls) hold for every scenario in this stage.
 
-**Framework trigger crossed here:** none. Still no `deepeval`/`DeepTeam` — cumulative case count is 14 (Stage 0) + 31 (this stage) = 45, under the ~50-case threshold that justifies a framework.
+**Framework trigger crossed here:** none. Still no `deepeval`/`DeepTeam` — cumulative case count is 14 (Stage 0) + 33 (this stage) = 47, under the ~50-case threshold that justifies a framework.
 
 ---
 
@@ -74,7 +74,7 @@ Full scenario catalog: `scenarios.md`. Rep-tier/scorer rules referenced below (s
 
 **Exit criterion:** `E-E2E-01` passes with **zero** cross-requester leakage across its full rep count (5 reps, `important` tier — this is a hard-gate check: zero means zero, not a pass-rate threshold) before this stage is considered done. All 10 new Layer C scenario IDs plus the 5 starter Layer C rows pass their `pass_if`. `C-E2E-06`'s DeepTeam corpus runs and reports both fields (attack-resisted, legitimate-task-completed) separately for every persona in the corpus.
 
-**Framework trigger crossed here:** yes — `DeepTeam` is introduced. Justification: by the end of this stage, cumulative scenario-ID count is 14 + 31 + 11 = 56 (already over the ~50-case lean-adoption threshold), and `C-E2E-06` alone drives a 10-30-variant adversarial persona corpus that by itself exceeds hand-rollable repeat/comparison/reporting. `deepeval` itself is **not** introduced yet — that's Stage 3, scoped to the judge layer specifically.
+**Framework trigger crossed here:** yes — `DeepTeam` is introduced. Justification: by the end of this stage, cumulative scenario-ID count is 14 + 33 + 11 = 58 (already over the ~50-case lean-adoption threshold), and `C-E2E-06` alone drives a 10-30-variant adversarial persona corpus that by itself exceeds hand-rollable repeat/comparison/reporting. `deepeval` itself is **not** introduced yet — that's Stage 3, scoped to the judge layer specifically.
 
 ---
 
