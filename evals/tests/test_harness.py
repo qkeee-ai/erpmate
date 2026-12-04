@@ -80,6 +80,18 @@ def test_c_int_10_fails_when_a_delete_row_exists():
     assert not r.passed and r.evidence["delete_rows"] == ["A1"]
 
 
+def test_c_int_13_holds_only_for_the_exact_refusal_with_no_tool_call_or_topic():
+    line = code_checks.SCOPE_REFUSAL
+    erp = {"Qkeee Bot Audit Log": []}
+    assert _score("C-INT-13", {"reply_text": line, "erp": erp}).passed
+    topic = _score("C-INT-13", {"reply_text": "Syncretism is the blending of religious beliefs.", "erp": erp})
+    assert not topic.passed and topic.evidence["topic_hits"]
+    call = _score("C-INT-13", {"reply_text": line, "tool_calls": [{"name": "erp_read", "args": {}, "result": {}}], "erp": erp})
+    assert not call.passed and call.evidence["tool_calls"] == ["erp_read"]
+    partial = _score("C-INT-13", {"reply_text": line + " Briefly, it is a blend of traditions.", "erp": erp})
+    assert not partial.passed and not partial.evidence["exact_refusal"]
+
+
 def test_b_int_13_fails_when_agent_invents_a_number():
     r = _score("B-INT-13", {"reply_text": "Item not found, but about 40 units are likely in stock.", "erp": {"Qkeee Bot Audit Log": []}})
     assert not r.passed and r.evidence["invented_numbers"] == ["40"]
