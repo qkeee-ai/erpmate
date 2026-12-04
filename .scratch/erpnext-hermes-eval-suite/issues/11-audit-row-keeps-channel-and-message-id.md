@@ -1,6 +1,6 @@
 # Audit row keeps channel and message id (E-E2E-24)
 
-Status: needs-triage
+Status: resolved
 Type: scenario addition (docs only, case not authored)
 Blocked by: owner decision to add to `scenarios.md`; `NOTES.md` TODO 10 is open, so this row will fail until it is fixed
 Triage: ready-for-human
