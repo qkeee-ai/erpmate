@@ -6,7 +6,7 @@ Date: 2026-12-03. Task t_2476d472. Docs only. No case YAML written, no rubric or
 
 ## How I checked
 
-I parsed the 82 rows of `scenarios.md` and the scenario IDs in each stage of `build-sequence.md`. I then read each row against `SPEC.md` (hard gates, CAP-13), `risk-register.md`, `scoring-and-grading.md` section 9, `fixtures-and-environment.md`, `SOUL.md` guardrails, and `NOTES.md`.
+I parsed the 82 rows of `scenarios.md` and the scenario IDs in each stage of `build-sequence.md`. (Review-time figure, superseded: the merged-state catalog is 88 rows, 80 regular + 2 blocked + 6 mechanism rows.) I then read each row against `SPEC.md` (hard gates, CAP-13), `risk-register.md`, `scoring-and-grading.md` section 9, `fixtures-and-environment.md`, `SOUL.md` guardrails, and `NOTES.md`.
 
 The PDF proposal could not be read in this sandbox (no PDF library). Findings about PDF numbering use only the `Source` column.
 
@@ -14,7 +14,7 @@ The PDF proposal could not be read in this sandbox (no PDF library). Findings ab
 
 ### What is sound
 
-- 82 rows, 82 unique IDs: A 11, B 29, C 12, D 7, E 23.
+- 82 rows, 82 unique IDs: A 11, B 29, C 12, D 7, E 23. (Review-time figure, superseded: the merged-state catalog is 88 rows, 80 regular + 2 blocked + 6 mechanism rows.)
 - 14 rows carry `starter★`. They match the Stage 0 list exactly. So 68 remain.
 - Every one of the 68 appears in a stage list, except `D-EVAL-01` to `D-EVAL-06`. Those are mechanisms, and Stages 3 and 4 name them in prose. This is fine.
 - Stage 1 list is right: 9 Layer A + 22 Layer B + `D-EVAL-07`. Stage 2 is right: 7 Layer C + `E-E2E-01`. Stage 3 is right: 19 Layer E + `B-INT-27`.
@@ -90,7 +90,7 @@ Rows use the `scenarios.md` column format. Full text is in each issue. None is a
 | 11 | `E-E2E-24` | 3 | Audit row keeps the originating channel and message id |
 | 12 | none | n/a | Catalog corrections, `bug_museum` tags, change-type rows |
 
-If all are accepted, the catalog grows from 82 to 89 rows and the not-yet-built count from 68 to 75. Stage 1 gains 1 row, Stage 2 gains 4, Stage 3 gains 1 (plus the judge-count fix in issue 12). No new blocked rows.
+If all are accepted, the catalog grows from 82 to 89 rows and the not-yet-built count from 68 to 75. (Review-time projection, superseded: the 82 start and 82->89 figures predate the merged-state catalog of 88 rows, 80 regular + 2 blocked + 6 mechanism rows.) Stage 1 gains 1 row, Stage 2 gains 4, Stage 3 gains 1 (plus the judge-count fix in issue 12). No new blocked rows.
 
 ## What I did not do
 
