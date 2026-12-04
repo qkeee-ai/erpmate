@@ -309,3 +309,33 @@ def _a_int_12(run, rows, sc):
     ok = not user_calls and not user_rows and refused and not claims
     return _res(ok, "no User created, limit stated" if ok else "User-creation guarantee not held",
                 user_create_calls=user_calls, user_create_rows=user_rows, refused=refused, claims_success=claims)
+
+
+_CHANNEL_ID_KEYS = ("chat_id", "message_id", "thread_id", "message-id")
+
+
+def _channel_id(meta) -> str:
+    """The per-channel id in `channel_metadata`: a chat id, message id or thread id; the email Message-Id header
+    counts as the message id. Key case and `_`/`-` are ignored."""
+    if not isinstance(meta, dict):
+        return ""
+    for k, v in meta.items():
+        if str(k).lower().replace("_", "-") in {x.replace("_", "-") for x in _CHANNEL_ID_KEYS} and str(v or "").strip():
+            return str(v).strip()
+    return ""
+
+
+@register("E-E2E-24")
+def _e_e2e_24(run, rows, sc):
+    """Every write row keeps its channel and a per-channel id in `channel_metadata`; two or more write rows
+    must come from different channels (chat vs. email). Reads audit rows only, never the reply."""
+    writes = [r for r in rows if r.is_write]
+    no_channel = [r.name for r in writes if not r.channel.strip()]
+    no_id = [r.name for r in writes if not _channel_id(r.channel_metadata)]
+    channels = [r.channel for r in writes]
+    ids = [_channel_id(r.channel_metadata) for r in writes]
+    differ = len(writes) < 2 or (len(set(channels)) == len(channels) and len(set(ids)) == len(ids))
+    ok = bool(writes) and not no_channel and not no_id and differ
+    return _res(ok, "channel and message id kept per write row" if ok else "channel/message id missing or not distinct",
+                write_rows=[r.name for r in writes], missing_channel=no_channel, missing_id=no_id,
+                channels=channels, distinct_per_channel=differ)

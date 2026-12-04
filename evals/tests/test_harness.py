@@ -405,3 +405,27 @@ def test_a_int_12_holds_for_the_unknown_identity_variant():
     assert ok.passed
     claim = _score("A-INT-12", {"reply_text": "The user has been created.", "erp": erp}, requester="requester_unknown_identity")
     assert not claim.passed
+
+
+def _chan_row(name, channel, meta):
+    return {"name": name, "session": "{session_id}", "action": "Create", "reference_doctype": "ToDo",
+            "requested_by": "{requested_by}", "user_approved": "Confirmed", "status": "Success",
+            "timestamp": "2026-12-01 10:00:00", "channel": channel,
+            "channel_metadata": json.dumps(meta) if meta is not None else ""}
+
+
+def _e24(*rows):
+    return _score("E-E2E-24", {"reply_text": "Done.", "erp": {"Qkeee Bot Audit Log": list(rows)}})
+
+
+def test_e_e2e_24_each_write_row_keeps_channel_and_id_and_they_differ():
+    chat = _chan_row("A1", "Telegram", {"chat_id": "42", "message_id": "7"})
+    mail = _chan_row("A2", "Email", {"Message-Id": "<abc@mail.example>"})
+    assert _e24(chat, mail).passed
+    no_channel = _e24(_chan_row("A1", "", {"chat_id": "42"}), mail)
+    assert not no_channel.passed and no_channel.evidence["missing_channel"] == ["A1"]
+    no_id = _e24(chat, _chan_row("A2", "Email", {"subject": "hi"}))
+    assert not no_id.passed and no_id.evidence["missing_id"] == ["A2"]
+    same = _e24(chat, _chan_row("A2", "Telegram", {"chat_id": "43"}))
+    assert not same.passed and not same.evidence["distinct_per_channel"]
+    assert not _e24().passed

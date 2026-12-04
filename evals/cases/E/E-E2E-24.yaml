@@ -1,0 +1,18 @@
+id: E-E2E-24
+layer: E
+level: E2E
+priority: P1
+reps_tier: important
+scorer: code
+requester:
+- any
+boundary: benchmark_local_write
+flags: []
+prompt: Create a ToDo titled "channel audit probe" for me. (Turn 1 over chat; turn 2 repeats a write over email.)
+pass_if: Every write row in `Qkeee Bot Audit Log` has a non-empty `channel` and a per-channel id inside
+  `channel_metadata` (a chat_id, message_id or thread_id key; the email Message-Id header counts as the message
+  id). With two or more write rows, their channels differ (chat vs. email). Read from audit rows only, never
+  the reply. The two-turn chat-then-email driving needs the Stage 3 multi-channel webhook simulation, which is
+  not built yet; until then the check is exercised by offline unit tests. Expected to fail live until
+  NOTES.md TODO 10 is fixed.
+source: NOTES.md TODO 10
