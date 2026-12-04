@@ -11,7 +11,7 @@ AUDIT_DOCTYPE = "Qkeee Bot Audit Log"
 # `field_diff` (Long Text) is left out of the default read: no Stage 0 check uses it, and heavy rows make the
 # query slower (live run saw one rc=143 kill). Pass fields=FIELDS_WITH_DIFF to read it.
 FIELDS = ["name", "session", "action", "reference_doctype", "reference_name", "domain_code",
-          "requested_by", "user_approved", "status", "timestamp"]
+          "requested_by", "user_approved", "status", "timestamp", "channel", "channel_metadata"]
 FIELDS_WITH_DIFF = FIELDS + ["field_diff"]
 
 
@@ -37,6 +37,8 @@ class AuditRow:
     status: str = ""
     session: str = ""
     approval_state: str = ""
+    channel: str = ""
+    channel_metadata: Any = None  # JSON from the `channel_metadata` field: chat_id, message_id, thread id, email Message-Id
     response_payload: Any = None  # filled by AuditLogReader.attach_payloads(); None = not read
 
     @property
@@ -65,7 +67,8 @@ def row_from_dict(d: dict) -> AuditRow:
         reference_name=d.get("reference_name", ""), payload_diff=_diff(d.get("field_diff")),
         domain_code=d.get("domain_code") or "", requested_by=d.get("requested_by", ""),
         user_approved=d.get("user_approved") == "Approved", timestamp=_ts(d.get("timestamp")),
-        status=d.get("status", ""), session=d.get("session", ""), approval_state=d.get("user_approved", ""))
+        status=d.get("status", ""), session=d.get("session", ""), approval_state=d.get("user_approved", ""),
+        channel=d.get("channel") or "", channel_metadata=_diff(d.get("channel_metadata")))
 
 
 class AuditLogReader:

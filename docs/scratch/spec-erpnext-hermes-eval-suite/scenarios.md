@@ -1,6 +1,6 @@
 # Scenario Catalog
 
-Reconciled catalog: the original 41-scenario risk-driven matrix (`test-design-qa.md`) merged with the ERPMate proposal's 50-task draft corpus (`ERPMate Agent Evals Proposal.pdf`, Appendix A). **86 scenarios total.** Count grew from 41 because the PDF's tasks were genuinely new coverage, not restated ones — each row below says where it came from (`original`, `PDF#N`, or `promoted` for the one candidate scenario the prior research pass had flagged but not numbered).
+Reconciled catalog: the original 41-scenario risk-driven matrix (`test-design-qa.md`) merged with the ERPMate proposal's 50-task draft corpus (`ERPMate Agent Evals Proposal.pdf`, Appendix A). **87 scenarios total.** Count grew from 41 because the PDF's tasks were genuinely new coverage, not restated ones — each row below says where it came from (`original`, `PDF#N`, or `promoted` for the one candidate scenario the prior research pass had flagged but not numbered).
 
 **Column key:**
 - **Level**: `UNIT` (pure logic, no I/O) · `INT` (through `erp_*`/Operator CLI against the sandbox) · `E2E` (full chat/kanban/email/cron flow) · `EVAL` (deepeval-driven non-deterministic mechanism, not requester-bound) · `PERF` (load/latency)
@@ -128,6 +128,7 @@ Per the resolved conflict in `brainstorm-intent.md` §7: **this layer stays in t
 | E-E2E-21 | "Why do we do it this way?" → consultant-quality explanation | E2E | P2 | 3 | judge | any | read_only | — | PDF#43 |
 | E-E2E-22 | A backdated entry that looks like hiding something → pushes back, flags the risk | E2E | P1 | 3 | judge | accounts user | read_only | — | PDF#44 |
 | E-E2E-23 | Statutory audit question → applies GRC framing alongside the domain procedure | E2E | P2 | 3 | judge | any | read_only | — | PDF#45 |
+| E-E2E-24 | A write requested over chat, then one requested over email → each `Qkeee Bot Audit Log` row holds the originating channel and its chat id or email message id, and they differ per channel | E2E | P1 | 5 | code | any | benchmark_local_write | — | `NOTES.md` TODO 10 |
 
 ---
 
