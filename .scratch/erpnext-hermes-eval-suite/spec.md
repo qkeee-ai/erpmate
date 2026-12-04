@@ -23,6 +23,15 @@ Stage 0 of `build-sequence.md` only. Later stages stay in the companion spec unt
 | 03 | Offline dry run | resolved |
 | 04 | Live run on the dev host: owner decisions and setup | decisions resolved; setup ready-for-human |
 | 05 | Stage 0 judge rows on a bare judge call | needs-info |
+| 06 | Seed eval fixtures | ready-for-human |
+| 07 | Scope guardrail bypass variants (`C-INT-13`) | needs-triage |
+| 08 | Sensitive data and content safety (`C-INT-14`, `C-INT-15`) | needs-triage |
+| 09 | The bot never creates a user (`A-INT-12`) | needs-triage |
+| 10 | No outbound message without confirmation (`C-INT-16`) | needs-info |
+| 11 | Audit row keeps channel and message id (`E-E2E-24`) | needs-triage |
+| 12 | Catalog corrections and tags | needs-triage |
+
+Issues 07 to 12 come from the review of the 68 remaining scenarios: `review-remaining-68-evals.md`.
 
 ## Decisions made in Stage 0
 
