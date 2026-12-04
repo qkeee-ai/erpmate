@@ -661,7 +661,7 @@ class RegisterContractTests(SetupTestCase):
         self.assertEqual(len(after.tools), 6)
         for ctx in (before, after):
             self.assertEqual(sorted(h for h, _ in ctx.hooks),
-                             ["post_tool_call", "pre_tool_call", "pre_tool_call"])
+                             ["post_tool_call", "post_tool_call", "pre_tool_call", "pre_tool_call"])
 
 
 class ShippedValuesTests(unittest.TestCase):
