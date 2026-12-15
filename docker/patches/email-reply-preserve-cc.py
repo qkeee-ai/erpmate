@@ -32,8 +32,7 @@ REPLACEMENTS = [
     (
         '''"date": msg.get("Date", ""), "sender_authenticated": sender_authenticated, "auth_reason": auth_reason}''',
         '''"date": msg.get("Date", ""), "sender_authenticated": sender_authenticated, "auth_reason": auth_reason,
-                "to": [a for _, a in getaddresses([str(v) for v in msg.get_all("To", [])]) if a],
-                "cc": [a for _, a in getaddresses([str(v) for v in msg.get_all("Cc", [])]) if a]}''',
+                "to": self._header_addrs(msg, "To"), "cc": self._header_addrs(msg, "Cc")}''',
     ),
     (
         '''self._thread_context[sender_addr] = {"subject": subject, "message_id": msg_data["message_id"]}''',
@@ -43,6 +42,12 @@ REPLACEMENTS = [
     (
         '''    def _new_reply(self, to_addr: str, body: str, reply_to_msg_id: Optional[str] = None, *,''',
         '''    @staticmethod
+    def _header_addrs(msg, name: str) -> list[str]:
+        """Bare addresses in every ``name`` header. Imports locally so the patch does not depend on the adapter's imports."""
+        from email.utils import getaddresses
+        return [a for _, a in getaddresses([str(v) for v in msg.get_all(name, [])]) if a]
+
+    @staticmethod
     def _reply_cc_list(ctx: dict, bot_addr: str, to_addr: str) -> list[str]:
         """Original To+Cc minus the bot and the primary recipient; ordered, de-duplicated."""
         skip = {bot_addr.lower(), to_addr.lower()}

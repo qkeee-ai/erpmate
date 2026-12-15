@@ -4,8 +4,7 @@ import importlib.util
 from email.message import Message
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from email.utils import formatdate, getaddresses
-import types
+from email.utils import formatdate
 import uuid
 from pathlib import Path
 from typing import Any, Optional
@@ -57,7 +56,7 @@ def _load(path):
 def adapter():
     patch = _load(PATCH)
     ns: dict[str, Any] = dict(Optional=Optional, MIMEMultipart=MIMEMultipart, MIMEText=MIMEText,
-                              formatdate=formatdate, getaddresses=getaddresses, uuid=uuid)
+                              formatdate=formatdate, uuid=uuid)  # no getaddresses: patch must import it itself
     exec(compile(patch.apply(FIXTURE, "fixture"), "fixture", "exec"), ns)
     a = ns["A"]()
     a._address = "bot@x.com"

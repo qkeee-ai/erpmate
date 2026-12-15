@@ -86,6 +86,7 @@ RUN python3 /tmp/google-meet-caption-dedup.py && rm /tmp/google-meet-caption-ded
 # re-implements the Cc part. See docker/patches/email-reply-preserve-cc.py.
 # It fails the build loudly if the adapter changed; update its anchors then,
 # or delete the patch if upstream now handles Cc.
+# Owner decision: no base-image digest pin and no fork; the patch route is deliberate.
 COPY docker/patches/email-reply-preserve-cc.py /tmp/
 RUN python3 /tmp/email-reply-preserve-cc.py && rm /tmp/email-reply-preserve-cc.py
 
