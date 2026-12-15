@@ -63,3 +63,12 @@ Committed `d7c25e0efd`.
 
 Live check (acceptance: send an email with a second human Cc'd, reply from the bot, confirm Cc
 survives and the client shows it threaded) still open.
+
+**Comment, 2026-12-15 — Cc fix delivered into the deployed image:**
+`d7c25e0efd` never reached upstream `nousresearch/hermes-agent`, and no fork exists to merge into.
+The Cc part is now re-implemented as an erpmate build-time patch,
+`docker/patches/email-reply-preserve-cc.py`, applied by a `RUN` line in the `Dockerfile` (same pattern as the
+google-meet patches). Scope is Cc only: the reply's `Cc` is the original To+Cc minus the bot and the primary
+recipient, and `To`, `In-Reply-To` and `References` are unchanged. The body quote trail is not included.
+Test: `tests/test_email_reply_preserve_cc.py`. Documented limitation: other original To recipients fold into
+Cc, because `To` stays a single address. The patch fails the build if the upstream adapter changes.

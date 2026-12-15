@@ -79,6 +79,16 @@ RUN python3 /tmp/google-meet-captions-untrusted-event.py && rm /tmp/google-meet-
 COPY docker/patches/google-meet-caption-dedup.py /tmp/
 RUN python3 /tmp/google-meet-caption-dedup.py && rm /tmp/google-meet-caption-dedup.py
 
+# Email reply Cc fix (issue 01, email-reply-fidelity). The base image's
+# plugins/platforms/email/adapter.py never parses To/Cc, so a reply goes only
+# to the sender and the Cc'd people drop out of the thread. The upstream fix
+# (d7c25e0efd) never landed and we have no fork, so this build-time patch
+# re-implements the Cc part. See docker/patches/email-reply-preserve-cc.py.
+# It fails the build loudly if the adapter changed; update its anchors then,
+# or delete the patch if upstream now handles Cc.
+COPY docker/patches/email-reply-preserve-cc.py /tmp/
+RUN python3 /tmp/email-reply-preserve-cc.py && rm /tmp/email-reply-preserve-cc.py
+
 # Boot hooks (s6 cont-init.d, lexicographic order). Everything targets
 # $HERMES_HOME (a volume) so it runs at every boot and is idempotent.
 #   01-hermes-setup       (base image) volume chown + config seed
