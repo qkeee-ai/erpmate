@@ -167,6 +167,57 @@ class FromStepTests(unittest.TestCase):
             _render(steps)
 
 
+class FromStepPlaceholderTests(unittest.TestCase):
+    STEPS = [
+        {"op": "hr_payroll.generic", "args": {"doctype": "Employee", "action": "create",
+                                              "payload": {"first_name": "Arjun"}}},
+        {"op": "hr_payroll.generic", "args": {"doctype": "Leave Application", "action": "create",
+                                              "payload": {"leave_type": "Casual Leave",
+                                                          "employee": "<FROM_STEP_1>"}}},
+        MIXED[1],  # a submit, so the batch needs (and shows) its one code
+    ]
+
+    def test_later_create_receives_the_earlier_name_under_one_code(self):
+        with connector() as m:
+            out = _render(self.STEPS)
+            self.assertEqual(out["batch"][1]["args"]["payload"]["employee"],
+                             "<FROM_STEP_1>")
+            m["_do_mutate"].side_effect = [{"data": {"name": "EMP-1"}},
+                                           {"data": {"name": "LAP-1"}}]
+            report = _execute(out)
+        self.assertEqual(report["counts"]["succeeded"], 2, report)
+        sent = m["_do_mutate"].call_args_list[1]
+        self.assertIn("EMP-1", json.dumps([sent.args, sent.kwargs], default=str))
+        self.assertNotIn("<FROM_STEP", json.dumps([sent.args, sent.kwargs], default=str))
+
+    def test_n_not_earlier_than_i_refused_at_render(self):
+        steps = copy.deepcopy(self.STEPS)
+        steps[1]["args"]["payload"]["employee"] = "<FROM_STEP_2>"
+        with connector(), self.assertRaises(core_client.InvalidArgumentsError):
+            _render(steps)
+
+    def test_failed_step_1_leaves_step_2_not_attempted(self):
+        with connector() as m:
+            out = _render(self.STEPS)
+            m["_do_mutate"].side_effect = core_client.ConnectorError("boom")
+            report = _execute(out)
+        self.assertEqual([s["status"] for s in report["steps"]], ["failed", "not_attempted", "not_attempted"])
+        self.assertEqual(m["_do_mutate"].call_count, 1)
+
+    def test_unresolved_placeholder_is_never_sent(self):
+        resolved = operations._resolve_from_batch
+        with self.assertRaises(core_client.PreconditionFailedError):
+            resolved(2, self.STEPS[1]["args"], {}, {})
+
+    def test_changing_the_placeholder_after_render_fails_the_token(self):
+        with connector():
+            out = _render(self.STEPS)
+            changed = copy.deepcopy(out["batch"])
+            changed[1]["args"]["payload"]["employee"] = "<FROM_STEP_1> "
+            with self.assertRaises(core_client.TokenMismatchError):
+                _execute(out, steps=changed)
+
+
 class ToolTests(unittest.TestCase):
 
     def test_render_and_execute_through_erp_execute_write(self):

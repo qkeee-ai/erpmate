@@ -268,6 +268,14 @@ erp_execute_write(phase="render",
 # and stops the whole job, so a Material Receipt batch must precede
 # the deliveries. Within one batch, reference a prior step's record
 # with name="<FROM_STEP_N>" plus expected_modified={"from_step": N}.
+# A later step's `args` may also hold <FROM_STEP_N> in any string
+# field, at any depth (e.g. a Link in `payload`), where N is an EARLIER
+# step of the same batch (N < i, else refused at render). Render keeps
+# it literal and the one batch token binds that text. Execute swaps in
+# step N's result `name` before step i runs. If step N failed or has
+# no name, step i is refused with nothing sent and reports
+# `not_attempted` (job path: `parked`). So a Supplier, Item and
+# Purchase Order plan fits one batch and one code.
 # A cross-batch payload placeholder <FROM_BATCH_N_STEP_M> is accepted
 # and stored literally by the render; resolution happens at EXECUTE time,
 # reading the job's durable execution_log (issue 16) — confirmed working
