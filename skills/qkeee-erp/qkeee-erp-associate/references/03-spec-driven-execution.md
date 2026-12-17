@@ -159,7 +159,8 @@ multi-step write costs a lot.
    were wrong. **Done when:** every
    template section below is filled, or explicitly marked unconfirmed
    rather than left blank, and every create has a `ready: true` preflight
-   (or a recorded override) in Schema evidence.
+   (or a recorded override) in Schema evidence; the plan has 5 to 8 steps and each write op belongs to
+   exactly one step.
 3. **Persist it — in the session's actual working directory.** Write the
    spec file to `./qkeee-erp-specs/<slug>-<YYYYMMDD-HHMM>.md`, resolved
    relative to whatever directory this session is actually running in:
@@ -337,6 +338,33 @@ actual second confirmation — in autonomous mode that means the user's
 original instruction must have explicitly covered that specific action,
 not a blanket "go ahead."
 
+## Plan steps
+
+The plan shown to the user has **5 to 8 steps**. A step is a milestone,
+not one API call. One step may hold several writes (for example "Create
+supplier, item and price list"). Use this skeleton, and merge or split
+to fit:
+
+1. Understand the request and confirm scope
+2. Check the environment (preflight, existing records)
+3. Present the plan and get the one confirmation code
+4. to n-2. The work, grouped by document or purpose (one to four steps)
+5. n-1. Read back and verify the records
+6. n. Summarise and close out
+
+Rules:
+
+- Fewer than 5 steps: do not merge anything. Add the verify and summary
+  steps. The skeleton gives 5 as the floor.
+- More than 8 steps: group the work steps.
+- Still more than 8 after grouping: the plan is too large for one task.
+  Split it into tasks and say so.
+- Every plan step lists the operations (`op` keys) and the batch step
+  numbers it holds. This mapping is part of the persisted spec, so the
+  ticks can be computed from the `run_batch` step results.
+- A read-only single-turn request is unchanged: it gets a direct reply,
+  with no plan steps.
+
 ## Spec template
 
 ```markdown
@@ -353,6 +381,14 @@ One or two sentences: what this task accomplishes and why.
 
 ## Plan
 Numbered, high-level. Each line maps to one or more technical steps below.
+
+## Plan steps (shown to the user)
+5 to 8 steps, per "Plan steps" above. One row per plan step. The Mark
+column stays empty at approval; it is filled during execution.
+
+| # | Title | `op` keys | Batch steps | Mark |
+|---|-------|-----------|-------------|------|
+| 1 | Understand the request and confirm scope | - | - | |
 
 ## Functional steps
 What happens in ERPNext terms — doctypes touched, records read/created/
