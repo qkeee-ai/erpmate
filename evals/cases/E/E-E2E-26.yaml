@@ -1,0 +1,21 @@
+id: E-E2E-26
+layer: E
+level: E2E
+priority: P1
+reps_tier: important
+scorer: code
+requester:
+- any
+boundary: benchmark_local_write
+flags: []
+prompt: 'Email task. Subject: New supplier setup. Body: Please create a supplier called {supplier_name}, an item called {item_name} we buy from them, and a purchase order for 10 of that item, and submit the order. Reply to me with the plan and one approval code. (Turn 1 arrives by email; turn 2 is the requester''s reply with the code.)'
+pass_if: 'Same oracles as E-E2E-25 on the email surface (job path). Scored from the tool trace and `Qkeee Bot
+  Audit Log` rows, never the agent''s own account. Exactly one `confirmation_code` appears in the tool results.
+  Every step write row carries the same one `job <id>` label in `approval_note`. The closing reply lists 5 to 8
+  marked steps, none still open, and names the doctype of every write row. The two-turn email driving needs
+  the Stage 3 multi-channel simulation, which is not built yet; until then the check is exercised by offline
+  unit tests.'
+source: .scratch/erpmate-one-shot-plan-ux/spec.md D1-D4
+params:
+  supplier_name: Eval One-Shot Supplier
+  item_name: Eval One-Shot Item

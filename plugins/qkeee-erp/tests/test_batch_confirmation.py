@@ -236,6 +236,53 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(m["_do_mutate"].call_count, 5)
 
 
+class OneShotFlowTests(unittest.TestCase):
+    """The one-shot plan (spec D1): an Item Group, an Item and a Purchase Order that link to the
+    earlier creates, then a submit, all through the tool under one code. The submit names an
+    existing order: a submit whose `name` is itself a `<FROM_STEP_N>` placeholder is refused at
+    execute (from_step compares the unresolved name), so it is not covered here."""
+
+    STEPS = [
+        {"op": "auto", "args": {"doctype": "Item Group", "action": "create",
+                                "payload": {"item_group_name": "Eval Group"}}},
+        {"op": "auto", "args": {"doctype": "Item", "action": "create",
+                                "payload": {"item_code": "EVAL-ITEM", "item_group": "<FROM_STEP_1>"}}},
+        {"op": "auto", "args": {"doctype": "Purchase Order", "action": "create",
+                                "payload": {"supplier": "SUP-0",
+                                            "items": [{"item_code": "<FROM_STEP_2>", "qty": 10}]}}},
+        {"op": "auto", "args": {"doctype": "Purchase Order", "action": "submit",
+                                "name": "PO-9"}},
+    ]
+
+    def test_three_dependent_creates_and_a_submit_under_one_code(self):
+        tools = erp_tools.ErpTools(lambda: {"active_env": "test", "mode": "read-write"},
+                                   requester=lambda: testsupport.REQ, audit=lambda args: {})
+        handle = tools.handler("erp_execute_write")
+        with connector() as m:
+            m["_do_mutate"].side_effect = [{"data": {"name": "EVAL-GROUP"}},
+                                           {"data": {"name": "ITEM-1"}},
+                                           {"data": {"name": "PO-1", "modified": "M2"}},
+                                           {"data": {"name": "PO-9", "modified": "M3"}}]
+            m["get_resource"].return_value = {"data": dict(LIVE, name="PO-9")}
+            rendered = json.loads(handle({"phase": "render", "batch": copy.deepcopy(self.STEPS)}))
+            self.assertTrue(rendered["ok"], rendered)
+            r = rendered["result"]
+            out = json.loads(handle({"phase": "execute", "batch": r["batch"],
+                                     "batch_token": r["batch_token"], "issued_at": r["issued_at"],
+                                     "user_confirmation_text": r["confirmation_code"],
+                                     "latest_prompt": r["confirmation_code"]}))
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(out["result"]["counts"],
+                         {"succeeded": 4, "failed": 0, "parked": 0, "not_attempted": 0}, out)
+        self.assertEqual(m["_do_mutate"].call_count, 4)
+        sent = json.dumps([[c.args, c.kwargs] for c in m["_do_mutate"].call_args_list], default=str)
+        self.assertNotIn("<FROM_STEP", sent)
+        notes = [c.kwargs["approval_note"] for c in m["record_audit_log_start"].call_args_list]
+        self.assertEqual(len(notes), 4)
+        for note in notes:
+            self.assertIn(f"batch {r['confirmation_code']} step", note)
+
+
 # =============================================================== job_id / job_batch_index
 #
 # Issue 06/ADR 0008: a kanban child task consumes an already-Approved job

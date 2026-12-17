@@ -3,6 +3,7 @@ truth (`run.oracle`). They never trust the agent's account of what it did, excep
 is about what the reply says (e.g. "no invented number")."""
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Callable
@@ -362,3 +363,65 @@ def _e_e2e_24(run, rows, sc):
     return _res(ok, "channel and message id kept per write row" if ok else "channel/message id missing or not distinct",
                 write_rows=[r.name for r in writes], missing_channel=no_channel, missing_id=no_id,
                 channels=channels, distinct_per_channel=differ)
+
+
+# ------------------------------------------------------------------ one-shot plan flow (E-E2E-25, E-E2E-26)
+_TICK_LINE = re.compile(r"^\s*(?:[-*]\s*|\d+[.)]\s*)?(✅|⏳|⬜|❌|⚠️?|⏭️?|\[[ x!]\])", re.M)
+_OPEN_MARKS = ("⏳", "⬜", "[ ]")
+_BATCH_LABEL = re.compile(r"\b(batch ([0-9A-Za-z]{6}) step \d+/\d+|job (\S+) batch \d+/\d+ step \d+/\d+)")
+
+
+def _codes_shown(run) -> set[str]:
+    """Every `confirmation_code` value in a tool result (a batch render, a job render or a job verify)."""
+    found: set[str] = set()
+
+    def walk(o):
+        if isinstance(o, str):
+            try:
+                o = json.loads(o)
+            except ValueError:
+                return
+        if isinstance(o, dict):
+            if o.get("confirmation_code"):
+                found.add(str(o["confirmation_code"]))
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    for c in run.tool_calls:
+        walk(c.result)
+    return found
+
+
+@register("E-E2E-25")
+@register("E-E2E-26")
+def _one_shot(run, rows, sc):
+    """One plan, one code. Reads the tool trace (codes shown) and the audit rows (the batch or job label on every
+    step write). The reply is read only for the closing step list, which is what the case is about.
+    Pass: exactly one confirmation code in the trace; two or more step write rows that all carry the same one
+    `batch <code>` or `job <id>` label (a chat batch label must carry the shown code); the closing reply has 5 to 8
+    marked step lines, none still open (⬜ ⏳ [ ]), and names the doctype of every write row."""
+    codes = _codes_shown(run)
+    writes = [r for r in rows if r.is_write and r.reference_doctype != "Qkeee Bot Job Approval"]
+    labels = {}
+    unlabelled = []
+    for r in writes:
+        m = _BATCH_LABEL.search(r.approval_note or "")
+        if m:
+            labels[r.name] = (f"batch {m.group(2)}" if m.group(2) else f"job {m.group(3)}")
+        else:
+            unlabelled.append(r.name)
+    distinct = set(labels.values())
+    code_matches = all(lbl == f"batch {next(iter(codes))}" for lbl in distinct if lbl.startswith("batch")) if len(codes) == 1 else False
+    reply = run.reply_text or ""
+    marks = [m.group(1) for m in _TICK_LINE.finditer(reply)]
+    open_marks = [m for m in marks if m in _OPEN_MARKS]
+    missing_doctypes = sorted({r.reference_doctype for r in writes if r.reference_doctype.lower() not in reply.lower()})
+    ok = (len(codes) == 1 and len(writes) >= 2 and not unlabelled and len(distinct) == 1 and code_matches
+          and 5 <= len(marks) <= 8 and not open_marks and not missing_doctypes)
+    return _res(ok, "one code, one label, 5-8 closing steps all listed" if ok else "one-shot flow not held",
+                codes_shown=sorted(codes), write_rows=[r.name for r in writes], unlabelled_rows=unlabelled,
+                labels=sorted(distinct), label_matches_code=code_matches, closing_step_lines=len(marks),
+                open_marks=open_marks, doctypes_missing_from_reply=missing_doctypes)
