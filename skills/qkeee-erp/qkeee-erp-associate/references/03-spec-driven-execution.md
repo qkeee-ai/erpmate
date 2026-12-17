@@ -205,7 +205,7 @@ multi-step write costs a lot.
    25 operations, or a step that must wait for a human fact) says so in
    the plan and gives the reason; that is the exception. Execution does
    not ask again. Only a deviation (a changed approved value) asks again.
-   in the header. Don't start step 5 on a spec that hasn't been approved
+   Don't start step 5 on a spec that hasn't been approved
    or silently-generated (autonomous mode). **Done when:** the user has
    seen the digest and given an explicit go-ahead or edits, or
    (autonomous mode) the header carries the `Approval: autonomous (…)`
