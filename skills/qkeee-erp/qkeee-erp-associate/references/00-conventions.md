@@ -231,7 +231,8 @@ write flow.
    it doesn't. `submit`/`cancel`/`delete` on every domain need a fresh
    confirmation: render it (`erp_execute_write render`), show the user
    the rendered request and its confirmation code, and execute with their
-   own reply. The render binds the record's `modified`; if the record
+   own reply. One code covers the whole plan (one batch); do not ask
+   per record. The render binds the record's `modified`; if the record
    changed since, the submit is refused. Fixed-assets and system-admin
    writes are separate named operations that always need the
    confirmation (see those domains' docs).
