@@ -195,10 +195,16 @@ multi-step write costs a lot.
    effects, rollback, open risks, and the spec path. Wait for an explicit
    go-ahead or edits. A "yes" to field values asked at step 1, before the
    spec existed, answers the clarify questions; it is not spec approval.
-   For a single-record write with a confirmation token, one message may
-   carry both approvals: the spec digest plus the rendered `request` and
-   its code. The user's reply with the code then approves the spec and
-   the write; write `Approval: approved <date> (with confirmation code)`
+   For a write with a confirmation token, one message may carry both
+   approvals: the whole plan (the plan steps, one `erp_execute_write`
+   batch; dependent creates use `<FROM_STEP_N>`), the rendered `request`
+   and the one code. The user's reply with the code then approves the
+   spec and every write in the batch; write
+   `Approval: approved <date> (with confirmation code)`
+   in the header. A plan that needs more than one batch anyway (more than
+   25 operations, or a step that must wait for a human fact) says so in
+   the plan and gives the reason; that is the exception. Execution does
+   not ask again. Only a deviation (a changed approved value) asks again.
    in the header. Don't start step 5 on a spec that hasn't been approved
    or silently-generated (autonomous mode). **Done when:** the user has
    seen the digest and given an explicit go-ahead or edits, or
@@ -216,9 +222,11 @@ multi-step write costs a lot.
    draft/persist to rendering and sending the job-approval email in the
    same turn, then wait for the Requester's email reply (steps 5/6) as
    the actual approval. This carve-out is scoped to the job-email path
-   only; every other execution path (a plain spec run turn-by-turn in one
-   session, a single confirmation-token write) keeps the chat-digest-then-
-   wait-for-"yes" gate above.
+   only. A plan with gated writes that comes in by email (a plain email
+   task) uses this job path, not turn-by-turn execution: one
+   `notify.job_approval_request` email holds the plan steps and the one
+   code, and the requester's reply is the approval. Every chat path keeps
+   the chat-digest-then-wait-for-the-code gate above.
 5. **Update on feedback.** Fold every user edit into the persisted file
    itself (not just into conversation) before proceeding — the file on
    disk is the record of what was actually approved, so it must match
