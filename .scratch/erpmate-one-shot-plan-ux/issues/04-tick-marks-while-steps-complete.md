@@ -16,3 +16,9 @@ Triage: ready-for-agent
 - Docs: legend and a worked example (6-step plan, step 4 failed, 5 and 6 `⏭️`) in `references/examples/`.
 - If code is added: a test that `plan_step` does not change the batch token and appears in the step result.
 - `python -m pytest tests` and `python -m pytest plugins/qkeee-erp` stay green.
+
+## Resolution
+
+- Docs: marks, tick rule, chat and email behaviour and the `[x]`/`[ ]`/`[!]` legend are in `03-spec-driven-execution.md` step 6. Worked example: `references/examples/plan-ticks-step-4-failed.md`.
+- Code: skipped. The spec's "Plan steps" table (issue 02) maps each plan step to its `op` keys and batch step numbers, so the agent groups `run_batch` step results from that table. No `plan_step` key needed.
+- Chat edit: not confirmed. The repo has no gateway code for Telegram or Slack message editing (the gateway lives in the `agents` repo; only the Google Chat card update in `notify.py` exists here). Open question 4 stays at its default: edit if the gateway can, else post a new list. The doc's chat line says so.

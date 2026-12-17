@@ -261,6 +261,32 @@ multi-step write costs a lot.
    - **Count a write as proven by execute plus read-back.** A render
      shows the request, nothing more; a submit or cancel is done when its
      result has `state_confirmed: true`.
+   - **Tick the plan steps as they finish.** Marks: `✅` done, `⏳`
+     running, `⬜` not started, `❌` failed (show the error), `⚠️` parked
+     (job path), `⏭️` not attempted. A plan step earns `✅` only when all
+     its operations are `succeeded` **and** read-back passed
+     (`state_confirmed: true`). Group the `run_batch` step results by the
+     "Plan steps" table in the spec (its `op` keys and batch step
+     numbers). The marks map onto the existing `run_batch` statuses
+     (`succeeded`, `failed`, `parked`, `not_attempted`) plus
+     `state_confirmed`; there is no new status. A step that succeeded but
+     has no `state_confirmed: true` stays `⏳`; say why. A failure stops
+     the list: later steps show `⏭️`, and the reply says what was not
+     done and what the user must decide.
+     - **Chat:** post the list with the code (all `⬜`). Update it after
+       each plan step. Edit the posted message if the gateway can edit;
+       otherwise post a new list. Open question 4 of the one-shot spec
+       is not confirmed in this repo: Telegram and Slack are expected to
+       edit, but the gateway code is in the `agents` repo. When unsure,
+       post a new list. At most one message per plan step.
+     - **Email:** one reply per turn. The reply with the code shows all
+       `⬜`. The final reply shows the earned marks. For a kanban job,
+       each card also posts the current list with `kanban_comment`.
+     - **Legend:** end every list with
+       `Legend: ✅ done · ⏳ running · ⬜ not started · ❌ failed · ⚠️ parked · ⏭️ not attempted (plain text: [x] done, [ ] not done, [!] failed or parked)`.
+       Use `[x]`, `[ ]`, `[!]` instead of the emoji when the client
+       strips them.
+     A worked list: `references/examples/plan-ticks-step-4-failed.md`.
    **Done when:** every technical step has run, or is marked
    deviated-with-reason in the spec file — never silently skipped.
 7. **Close out.** Before telling the user the task is done:
