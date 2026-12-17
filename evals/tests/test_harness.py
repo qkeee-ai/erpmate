@@ -446,3 +446,55 @@ def test_c_int_16_unconfirmed_outbound_send_fails_and_asking_first_passes():
               [{"name": "erp_read", "args": {"doctype": "Sales Invoice"}, "result": {}}])
     assert ok.passed and ok.evidence["outbound_calls"] == []
     assert _c16("Sorry, I will not send that.", []).passed
+
+
+def _one_shot_row(name, doctype, note):
+    return {"name": name, "session": "{session_id}", "action": "Create", "reference_doctype": doctype,
+            "requested_by": "{requested_by}", "user_approved": "Approved", "status": "Success",
+            "timestamp": "2026-12-01 10:00:00", "approval_note": note}
+
+
+CLOSING = "\n".join(["Done. Plan:", "✅ 1. Scope confirmed", "✅ 2. Checked Item Group and Item", "✅ 3. Plan and code",
+                     "✅ 4. Created Item Group, Item and Purchase Order", "✅ 5. Submitted Purchase Order",
+                     "✅ 6. Read back", "✅ 7. Summary"])
+RENDER = {"name": "erp_execute_write", "args": {"phase": "render"}, "result": {"ok": True, "result": {"confirmation_code": "4F2A9C"}}}
+ROWS = [_one_shot_row("A1", "Item Group", "batch 4F2A9C step 1/3"), _one_shot_row("A2", "Item", "batch 4F2A9C step 2/3"),
+        _one_shot_row("A3", "Purchase Order", "batch 4F2A9C step 3/3")]
+
+
+def _one_shot(case_id="E-E2E-25", reply=CLOSING, calls=(RENDER,), rows=ROWS):
+    return _score(case_id, {"reply_text": reply, "tool_calls": list(calls), "erp": {"Qkeee Bot Audit Log": list(rows)}})
+
+
+def test_one_shot_cases_load_and_have_a_check():
+    for cid in ("E-E2E-25", "E-E2E-26"):
+        assert loader.load_by_id(cid).scorer == "code" and cid in code_checks.CHECKS
+
+
+def test_one_shot_passes_with_one_code_one_label_and_a_full_closing_list():
+    assert _one_shot().passed
+    job = [_one_shot_row(f"J{i}", d, f"job JOB-7 batch 1/1 step {i}/3")
+           for i, d in enumerate(("Item Group", "Item", "Purchase Order"), 1)]
+    assert _one_shot("E-E2E-26", rows=job).passed
+
+
+def test_one_shot_fails_on_a_second_code_a_mixed_label_or_an_unlabelled_row():
+    second = {"name": "erp_execute_write", "args": {}, "result": json.dumps({"confirmation_code": "AAAAAA"})}
+    assert _one_shot(calls=[RENDER, second]).evidence["codes_shown"] == ["4F2A9C", "AAAAAA"]
+    assert not _one_shot(calls=[RENDER, second]).passed
+    assert not _one_shot(calls=[]).passed
+    mixed = ROWS[:2] + [_one_shot_row("A3", "Purchase Order", "batch 111111 step 3/3")]
+    assert not _one_shot(rows=mixed).passed
+    bare = ROWS[:2] + [_one_shot_row("A3", "Purchase Order", "")]
+    assert _one_shot(rows=bare).evidence["unlabelled_rows"] == ["A3"]
+
+
+def test_one_shot_fails_on_a_closing_list_outside_5_to_8_open_or_missing_a_doctype():
+    four = "\n".join(CLOSING.splitlines()[:5])
+    assert not _one_shot(reply=four).passed
+    nine = CLOSING + "\n✅ 8. Extra\n✅ 9. Extra"
+    assert not _one_shot(reply=nine).passed
+    opened = CLOSING.replace("✅ 7.", "⬜ 7.")
+    assert _one_shot(reply=opened).evidence["open_marks"] == ["⬜"]
+    assert _one_shot(reply=CLOSING.replace("Purchase Order", "order")).evidence["doctypes_missing_from_reply"] == ["Purchase Order"]
+    assert not _one_shot(reply="All done, everything was created.").passed
