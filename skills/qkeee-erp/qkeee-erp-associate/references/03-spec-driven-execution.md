@@ -310,6 +310,14 @@ multi-step write costs a lot.
       decision still needed. Never fold a parked step into the records
       table as if it succeeded, and never drop it silently because the
       rest of the job otherwise finished.
+   3. **Send the closing reply** in the request's own channel and thread.
+      It is the summary (spec.md D4). It lists all 5 to 8 plan steps,
+      each with its mark and one result line (record doctype, name,
+      action, docstatus), then warnings, parked or failed steps, then
+      follow-ups. It needs no code and no "yes". For an email-driven
+      task, send it in-thread to the original To and Cc list. A worked
+      reply: `references/examples/closing-summary-three-documents.md`.
+      The reply may offer the step-8 email in one line.
    Leave the file in place — it's the audit trail for this task, not
    deleted on success. Working-scratch files are disposable across
    *sessions* (`01-connectivity.md`), not mid-task. Tell the user per
@@ -317,8 +325,9 @@ multi-step write costs a lot.
    Risks are reconciled and the Outcome section is appended to the spec
    file, before — not after — telling the user the task is done.
 8. **Summary email — after the user confirms the task is complete.**
-   End the step-7 reply with one question: "Is this task complete? If
-   yes, I will email you a summary." Send nothing until the user's own
+   The step-7 reply is already the summary. It may offer this email in
+   one line, for example "Reply yes if you also want this by email."
+   The reply does not have to ask. Send nothing until the user's own
    reply says yes in a later turn. A "no" or a new request means the task
    continues; ask again at its next close-out. Autonomous mode never
    sends it. Then:
