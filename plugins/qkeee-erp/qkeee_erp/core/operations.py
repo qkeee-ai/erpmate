@@ -947,11 +947,26 @@ def _from_step(args: dict):
     return k
 
 
+def _placeholder_steps(value) -> list:
+    """Every N of a `<FROM_STEP_N>` placeholder in any string of `value`, at any depth."""
+    if isinstance(value, str):
+        return [int(n) for n in _FROM_STEP_RE.findall(value)]
+    if isinstance(value, dict):
+        return [n for v in value.values() for n in _placeholder_steps(v)]
+    if isinstance(value, list):
+        return [n for v in value for n in _placeholder_steps(v)]
+    return []
+
+
 def _batch_requests(steps: list, ctx: WriteContext, *, render: bool) -> list:
     prepared = []
     for i, step in enumerate(steps, start=1):
         op, args, req, policy = _render_request(step["op"], step.get("args") or {}, ctx,
                                                 render=render)
+        for n in _placeholder_steps(args):
+            if not 1 <= n < i:
+                raise _c.InvalidArgumentsError(
+                    f"batch step {i}: <FROM_STEP_{n}> must name an earlier step (1..{i - 1}).")
         k = _from_step(args)
         if k is not None:
             if not 1 <= k < i:
@@ -1085,6 +1100,7 @@ def _resolve_from_step(i: int, args: dict, req: PreparedRequest, written: dict) 
 
 
 _FROM_BATCH_RE = re.compile(r"<FROM_BATCH_(\d+)_STEP_(\d+)>")
+_FROM_STEP_RE = re.compile(r"<FROM_STEP_(\d+)>")
 
 
 def _batch_log_lookup(job_id: str, ctx: WriteContext) -> dict:
@@ -1097,7 +1113,7 @@ def _batch_log_lookup(job_id: str, ctx: WriteContext) -> dict:
     return {(e.get("batch_index"), e.get("step_index")): e.get("name") for e in entries}
 
 
-def _resolve_from_batch(i: int, args: dict, log_lookup: dict) -> dict:
+def _resolve_from_batch(i: int, args: dict, log_lookup: dict, step_names: dict = None) -> dict:
     """Substitute every `<FROM_BATCH_N_STEP_M>` placeholder anywhere in
     `args` (recursively — it may sit inside a nested payload field, not
     only a top-level one) with the record name batch N's step M actually
@@ -1106,7 +1122,19 @@ def _resolve_from_batch(i: int, args: dict, log_lookup: dict) -> dict:
     this is the execute-time resolution live testing found missing
     (29-Oct run, agents issue 18). Refuses clearly, naming which batch/
     step, rather than sending ERPNext a literal unresolved placeholder
-    string."""
+    string.
+
+    `step_names` ({step: name} of this batch's earlier successful steps)
+    does the same for `<FROM_STEP_N>` placeholders inside one batch."""
+    def resolve_step(match):
+        n = int(match.group(1))
+        name = (step_names or {}).get(n)
+        if not name:
+            raise _c.PreconditionFailedError(
+                f"batch step {i}: <FROM_STEP_{n}> does not resolve — step {n} did not succeed in "
+                f"this batch or has no record name. Nothing was sent for this step.")
+        return name
+
     def resolve(match):
         batch_n, step_m = int(match.group(1)), int(match.group(2))
         name = log_lookup.get((batch_n, step_m))
@@ -1120,7 +1148,11 @@ def _resolve_from_batch(i: int, args: dict, log_lookup: dict) -> dict:
 
     def walk(value):
         if isinstance(value, str):
-            return _FROM_BATCH_RE.sub(resolve, value) if "<FROM_BATCH_" in value else value
+            if "<FROM_BATCH_" in value:
+                value = _FROM_BATCH_RE.sub(resolve, value)
+            if "<FROM_STEP_" in value:
+                value = _FROM_STEP_RE.sub(resolve_step, value)
+            return value
         if isinstance(value, dict):
             return {k: walk(v) for k, v in value.items()}
         if isinstance(value, list):
@@ -1261,8 +1293,8 @@ def run_batch(steps: list, ctx: WriteContext, batch_token: str = None, job_id: s
                     f"batch step {i}: needs 'op' and 'args'; unknown key(s) {sorted(unknown)}")
             if label_prefix is not None:
                 label = f"{label_prefix} step {i}/{len(steps)}"
-                if job_id is not None:
-                    args = _resolve_from_batch(i, args, batch_log_lookup)
+                args = _resolve_from_batch(i, args, batch_log_lookup,
+                                           {k: v[1] for k, v in written.items()})
                 args = _resolve_from_step(i, args, prepared[i - 1][2], written)
                 step_ctx = dataclasses.replace(ctx.without_confirmation(), batch_approval=label,
                                                approval_note=label)
