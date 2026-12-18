@@ -489,11 +489,13 @@ def test_one_shot_fails_on_a_second_code_a_mixed_label_or_an_unlabelled_row():
     assert _one_shot(rows=bare).evidence["unlabelled_rows"] == ["A3"]
 
 
-def test_one_shot_fails_on_a_closing_list_outside_5_to_8_open_or_missing_a_doctype():
+def test_one_shot_fails_on_a_closing_list_outside_5_to_9_open_or_missing_a_doctype():
     four = "\n".join(CLOSING.splitlines()[:5])
     assert not _one_shot(reply=four).passed
     nine = CLOSING + "\n✅ 8. Extra\n✅ 9. Extra"
-    assert not _one_shot(reply=nine).passed
+    assert _one_shot(reply=nine).passed
+    ten = nine + "\n✅ 10. Extra"
+    assert not _one_shot(reply=ten).passed
     opened = CLOSING.replace("✅ 7.", "⬜ 7.")
     assert _one_shot(reply=opened).evidence["open_marks"] == ["⬜"]
     assert _one_shot(reply=CLOSING.replace("Purchase Order", "order")).evidence["doctypes_missing_from_reply"] == ["Purchase Order"]
