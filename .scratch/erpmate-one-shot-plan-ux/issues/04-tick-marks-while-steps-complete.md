@@ -21,4 +21,4 @@ Triage: ready-for-agent
 
 - Docs: marks, tick rule, chat and email behaviour and the `[x]`/`[ ]`/`[!]` legend are in `03-spec-driven-execution.md` step 6. Worked example: `references/examples/plan-ticks-step-4-failed.md`.
 - Code: skipped. The spec's "Plan steps" table (issue 02) maps each plan step to its `op` keys and batch step numbers, so the agent groups `run_batch` step results from that table. No `plan_step` key needed.
-- Chat edit: not confirmed. The repo has no gateway code for Telegram or Slack message editing (the gateway lives in the `agents` repo; only the Google Chat card update in `notify.py` exists here). Open question 4 stays at its default: edit if the gateway can, else post a new list. The doc's chat line says so.
+- Chat edit: the repo has no gateway code for Telegram or Slack message editing (the gateway lives in the `agents` repo; only the Google Chat card update in `notify.py` exists here). The owner has now confirmed the rule ("edit if you can, else post a new list"), so open question 4 is resolved: edit in place if the gateway can, otherwise post a new list. The doc's chat line says so.
