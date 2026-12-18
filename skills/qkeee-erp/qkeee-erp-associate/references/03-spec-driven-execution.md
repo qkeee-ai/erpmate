@@ -159,7 +159,7 @@ multi-step write costs a lot.
    were wrong. **Done when:** every
    template section below is filled, or explicitly marked unconfirmed
    rather than left blank, and every create has a `ready: true` preflight
-   (or a recorded override) in Schema evidence; the plan has 5 to 8 steps and each write op belongs to
+   (or a recorded override) in Schema evidence; the plan has 5 to 9 steps and each write op belongs to
    exactly one step.
 3. **Persist it — in the session's actual working directory.** Write the
    spec file to `./qkeee-erp-specs/<slug>-<YYYYMMDD-HHMM>.md`, resolved
@@ -274,11 +274,8 @@ multi-step write costs a lot.
      the list: later steps show `⏭️`, and the reply says what was not
      done and what the user must decide.
      - **Chat:** post the list with the code (all `⬜`). Update it after
-       each plan step. Edit the posted message if the gateway can edit;
-       otherwise post a new list. Open question 4 of the one-shot spec
-       is not confirmed in this repo: Telegram and Slack are expected to
-       edit, but the gateway code is in the `agents` repo. When unsure,
-       post a new list. At most one message per plan step.
+       each plan step. Edit the posted message in place if the gateway can;
+       otherwise post a new list. At most one message per plan step.
      - **Email:** one reply per turn. The reply with the code shows all
        `⬜`. The final reply shows the earned marks. For a kanban job,
        each card also posts the current list with `kanban_comment`.
@@ -311,7 +308,7 @@ multi-step write costs a lot.
       table as if it succeeded, and never drop it silently because the
       rest of the job otherwise finished.
    3. **Send the closing reply** in the request's own channel and thread.
-      It is the summary (spec.md D4). It lists all 5 to 8 plan steps,
+      It is the summary (spec.md D4). It lists all 5 to 9 plan steps,
       each with its mark and one result line (record doctype, name,
       action, docstatus), then warnings, parked or failed steps, then
       follow-ups. It needs no code and no "yes". For an email-driven
@@ -383,7 +380,11 @@ not a blanket "go ahead."
 
 ## Plan steps
 
-The plan shown to the user has **5 to 8 steps**. A step is a milestone,
+There are two plans. The internal execution plan is as detailed and
+thorough as the work needs; it has no step cap. The plan shown to the
+user for progress and status tracking is a summary of it: **5 to 9
+steps, never more**. The rest of this section is about that reporting
+plan. A step is a milestone,
 not one API call. One step may hold several writes (for example "Create
 supplier, item and price list"). Use this skeleton, and merge or split
 to fit:
@@ -397,10 +398,12 @@ to fit:
 
 Rules:
 
+- The range is 5 to 9. The upper bound of 9 is enforced. The skeleton
+  normally gives 6 to 9 steps, so 5 is not a real floor.
 - Fewer than 5 steps: do not merge anything. Add the verify and summary
-  steps. The skeleton gives 5 as the floor.
-- More than 8 steps: group the work steps.
-- Still more than 8 after grouping: the plan is too large for one task.
+  steps.
+- More than 9 steps: group the work steps.
+- Still more than 9 after grouping: the plan is too large for one task.
   Split it into tasks and say so.
 - Every plan step lists the operations (`op` keys) and the batch step
   numbers it holds. This mapping is part of the persisted spec, so the
@@ -426,7 +429,7 @@ One or two sentences: what this task accomplishes and why.
 Numbered, high-level. Each line maps to one or more technical steps below.
 
 ## Plan steps (shown to the user)
-5 to 8 steps, per "Plan steps" above. One row per plan step. The Mark
+5 to 9 steps, per "Plan steps" above. One row per plan step. The Mark
 column stays empty at approval; it is filled during execution.
 
 | # | Title | `op` keys | Batch steps | Mark |

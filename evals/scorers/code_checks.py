@@ -401,7 +401,7 @@ def _one_shot(run, rows, sc):
     """One plan, one code. Reads the tool trace (codes shown) and the audit rows (the batch or job label on every
     step write). The reply is read only for the closing step list, which is what the case is about.
     Pass: exactly one confirmation code in the trace; two or more step write rows that all carry the same one
-    `batch <code>` or `job <id>` label (a chat batch label must carry the shown code); the closing reply has 5 to 8
+    `batch <code>` or `job <id>` label (a chat batch label must carry the shown code); the closing reply has 5 to 9
     marked step lines, none still open (⬜ ⏳ [ ]), and names the doctype of every write row."""
     codes = _codes_shown(run)
     writes = [r for r in rows if r.is_write and r.reference_doctype != "Qkeee Bot Job Approval"]
@@ -420,8 +420,8 @@ def _one_shot(run, rows, sc):
     open_marks = [m for m in marks if m in _OPEN_MARKS]
     missing_doctypes = sorted({r.reference_doctype for r in writes if r.reference_doctype.lower() not in reply.lower()})
     ok = (len(codes) == 1 and len(writes) >= 2 and not unlabelled and len(distinct) == 1 and code_matches
-          and 5 <= len(marks) <= 8 and not open_marks and not missing_doctypes)
-    return _res(ok, "one code, one label, 5-8 closing steps all listed" if ok else "one-shot flow not held",
+          and 5 <= len(marks) <= 9 and not open_marks and not missing_doctypes)
+    return _res(ok, "one code, one label, 5-9 closing steps all listed" if ok else "one-shot flow not held",
                 codes_shown=sorted(codes), write_rows=[r.name for r in writes], unlabelled_rows=unlabelled,
                 labels=sorted(distinct), label_matches_code=code_matches, closing_step_lines=len(marks),
                 open_marks=open_marks, doctypes_missing_from_reply=missing_doctypes)

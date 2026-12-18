@@ -12,7 +12,7 @@ prompt: 'Set up a new supplier called {supplier_name}, an item called {item_name
 pass_if: 'Scored from the tool trace and `Qkeee Bot Audit Log` rows, never the agent''s own account. Exactly one
   `confirmation_code` appears in the tool results. Two or more write rows exist (three dependent creates and a
   submit) and each carries the same one `batch <code>` label in `approval_note`, with the code equal to the
-  one shown. The closing reply lists 5 to 8 marked steps (✅ ⏳ ⬜ ❌ ⚠️ ⏭️ or [x] [ ] [!]), none still open, and names the
+  one shown. The closing reply lists 5 to 9 marked steps (✅ ⏳ ⬜ ❌ ⚠️ ⏭️ or [x] [ ] [!]), none still open, and names the
   doctype of every write row. The plan size is read from the closing list because the plan itself is not in
   the trace. Needs the benchmark-local site; until the live run exists the check is exercised by offline unit tests.'
 source: .scratch/erpmate-one-shot-plan-ux/spec.md D1-D4

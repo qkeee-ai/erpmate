@@ -47,9 +47,9 @@ Chat/prompt surface needs a way to cover dependent creates with one code. Option
 
 Email surface: use the existing job path. The plan digest, the job code and the approval go in the one `notify.job_approval_request` email. The requester replies with the code. The 03 carve-out for the job email already says this email is the approval-seeking action; this work makes it the default for an email-driven plan that has gated writes, not only for kanban cards.
 
-### D2. Fixed plan shape: 5 to 8 steps
+### D2. Fixed plan shape: 5 to 9 steps
 
-The plan shown to the user has **5 to 8 steps**. A step is a milestone, not one API call. One step may hold several writes (for example "Create supplier, item and price list"). Fixed skeleton, merge or split to fit:
+There are two plans. The internal execution plan is as detailed and thorough as the work needs; it has no step cap. The plan shown to the user for progress and status tracking is a summary of it: **5 to 9 steps, never more**. The rest of this section is about the user-facing reporting plan. A step is a milestone, not one API call. One step may hold several writes (for example "Create supplier, item and price list"). Fixed skeleton, merge or split to fit:
 
 1. Understand the request and confirm scope
 2. Check the environment (preflight, existing records)
@@ -58,7 +58,7 @@ The plan shown to the user has **5 to 8 steps**. A step is a milestone, not one 
 5. n-1. Read back and verify the records
 6. n. Summarise and close out
 
-Rules: fewer than 5 means merge nothing and add the verify and summary steps (the skeleton gives 5 as a floor). More than 8 means group the work steps. A plan that cannot fit in 8 steps is too large for one task: split it into tasks and say so. Every plan step lists which operations (`op` keys) and which batch steps it holds. This mapping is part of the persisted spec, so the ticks can be computed from `run_batch` step results.
+Rules: the range is 5 to 9 and the upper bound of 9 is enforced. The skeleton normally yields 6 to 9 steps, so 5 is not a real floor. Fewer than 5 means merge nothing and add the verify and summary steps. More than 9 means group the work steps. A plan that cannot fit in 9 steps is too large for one task: split it into tasks and say so. Every plan step lists which operations (`op` keys) and which batch steps it holds. This mapping is part of the persisted spec, so the ticks can be computed from `run_batch` step results.
 
 A read-only, single-turn request still gets a direct answer (the floor in 03 does not change).
 
@@ -74,7 +74,7 @@ A plan step gets a tick (`✅`) when **all its operations have `succeeded` and r
 
 Final message, always in the same channel and thread as the request:
 
-- the 5 to 8 steps, each with its mark and one line of result (record doctype, name, action, docstatus);
+- the 5 to 9 steps, each with its mark and one line of result (record doctype, name, action, docstatus);
 - warnings first, parked or failed steps named, follow-ups last (this is the existing Outcome shape in 03 step 7 and `00-conventions.md` Report-back items 1 to 4);
 - no second code, no second "yes".
 
@@ -83,16 +83,16 @@ The summary **message** is the closing reply itself. It is not gated. The existi
 ### D5. What does not change
 
 - Token, TTL, RBAC, audit-log and read-back rules. The code is still the user's own reply. The agent never writes it.
-- Autonomous mode (no approval gate; header mark) keeps its rule. It still produces the 5 to 8 step list and the summary.
+- Autonomous mode (no approval gate; header mark) keeps its rule. It still produces the 5 to 9 step list and the summary.
 - A change to an approved value mid-run is still a deviation and needs a new confirmation.
-- `MAX_BATCH_STEPS = 25` stays. The 5 to 8 limit is on plan steps shown to the user, not on operations.
+- `MAX_BATCH_STEPS = 25` stays. The 5 to 9 limit is on plan steps shown to the user, not on operations.
 
 ## Breakdown
 
 | Issue | Title | Type | Blocked by | Status |
 |---|---|---|---|---|
 | 01 | Dependent creates under one chat code (`<FROM_STEP_N>` in batch) | code | none | ready-for-agent |
-| 02 | Plan shape: 5-8 steps in the spec template | docs | none | ready-for-agent |
+| 02 | Plan shape: 5-9 steps in the spec template | docs | none | ready-for-agent |
 | 03 | One-shot approval in the procedure, chat and email | docs | 01, 02 | ready-for-agent |
 | 04 | Tick marks while steps complete | docs + small code | 02 | ready-for-agent |
 | 05 | Closing summary message | docs | 02, 04 | ready-for-agent |
@@ -104,10 +104,10 @@ Order: 02 and 01 in parallel, then 03, 04, 05, then 06.
 
 These do not block the docs issues. Each has a default; the agent uses it unless the owner says otherwise.
 
-1. Option A for D1 (code change in one batch). Default: A. If the owner prefers no code change, the dependent-create case stays at more than one code and criterion 2 is only met for plans without dependent creates.
-2. Tick glyphs: `✅ ⏳ ⬜ ❌ ⚠️ ⏭️`. Default: as listed. Email clients that strip emoji: use `[x]`, `[ ]`, `[!]`. Default: emoji first, `[x]` fallback line in the digest legend.
-3. A task with more than 8 plan steps after grouping: default is to split into several tasks and ask one code per task. The owner may want a wider cap instead.
-4. Can the chat platform edit a posted message (Telegram and Slack can; email cannot)? Default: edit if the gateway offers it, else post a new list. To confirm in issue 04.
+1. **Resolved (accepted default, A).** Option A for D1 (code change in one batch). Already merged as issue 01 / PR #31. Default: A. If the owner prefers no code change, the dependent-create case stays at more than one code and criterion 2 is only met for plans without dependent creates.
+2. **Resolved (accepted default).** Tick glyphs: `✅ ⏳ ⬜ ❌ ⚠️ ⏭️`. Default: as listed. Email clients that strip emoji: use `[x]`, `[ ]`, `[!]`. Default: emoji first, `[x]` fallback line in the digest legend.
+3. **Resolved (accepted default).** A task with more than 9 plan steps after grouping: split into several tasks and ask one code per task, not a wider cap.
+4. **Resolved.** Can the chat platform edit a posted message (Telegram and Slack can; email cannot)? Owner: "edit if you can, else post a new list". Rule: edit in place if the gateway can, otherwise post a new list.
 
 ## Assumptions
 
