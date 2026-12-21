@@ -54,6 +54,35 @@ def session_env(requested_by: str, session_id: str, base: dict[str, str]) -> dic
     return env
 
 
+# The plugin's session reader (gateway get_session_env) returns "" on a local CLI turn, so HERMES_SESSION_USER_ID alone
+# never resolves a sender. client._session_sender_email() then falls back to the Kanban task origin: os.environ
+# HERMES_KANBAN_TASK plus a row in <HERMES_HOME>/plugin-data/qkeee-erp/kanban_origin.db. The harness writes that row
+# (same schema as core/kanban_origin.py, checked by a test) and sets HERMES_KANBAN_TASK to the eval session id.
+KANBAN_TASK_ENV = "HERMES_KANBAN_TASK"
+HOME_ENV = "EVAL_HERMES_HOME"  # Hermes home of the profile, as seen where hermes runs (inside the container)
+SEED_ORIGIN_SQL = ("CREATE TABLE IF NOT EXISTS task_origin (task_id TEXT PRIMARY KEY, platform TEXT, user_id TEXT, "
+                   "user_id_alt TEXT, user_name TEXT, chat_id TEXT, source_task_id TEXT, created_at INTEGER NOT NULL)")
+SEED_ORIGIN_PY = (
+    "import os,sqlite3,sys,time\n"
+    "home,task,email,sql=sys.argv[1:5]\n"
+    "d=os.path.join(home,'plugin-data','qkeee-erp');os.makedirs(d,exist_ok=True)\n"
+    "c=sqlite3.connect(os.path.join(d,'kanban_origin.db'),timeout=10);c.execute(sql)\n"
+    "c.execute('INSERT OR IGNORE INTO task_origin (task_id,platform,user_id,created_at) VALUES (?,?,?,?)',"
+    "(task,'cli',email,int(time.time())));c.commit()\n")
+
+
+def seed_argv(hermes_cmd: list[str], pass_env: dict[str, str], home: str, task: str, email: str) -> list[str]:
+    """Command that writes the origin row where hermes runs: the hermes command prefix (docker exec ...) with the
+    trailing `hermes` binary replaced by python3."""
+    prefix = list(hermes_cmd[:-1] if os.path.basename(hermes_cmd[-1]) == "hermes" else hermes_cmd)
+    if "exec" in prefix and _is_docker(prefix[0]):
+        i = prefix.index("exec") + 1
+        for k, v in pass_env.items():
+            prefix[i:i] = ["-e", f"{k}={v}"]
+            i += 2
+    return [*prefix, "python3", "-c", SEED_ORIGIN_PY, home, task, email, SEED_ORIGIN_SQL]
+
+
 def build_argv(hermes_cmd: list[str], profile: str, prompt: str, extra: list[str],
                pass_env: dict[str, str]) -> list[str]:
     """`hermes -p P chat -q PROMPT`. Through `docker ... exec`, the session env must be passed with -e."""
@@ -122,6 +151,17 @@ def run_turn(profile: str, session_id: str, requested_by: str, prompt: str, *, h
     env = session_env(requested_by, session_id, base)
     pass_env = {k: env[k] for k in ("HERMES_SESSION_USER_ID", "HERMES_SESSION_ID", "HERMES_SESSION_PLATFORM",
                                     "HERMES_SESSION_SOURCE")}
+    warnings: list[str] = []
+    home = base.get(HOME_ENV, "")
+    env[KANBAN_TASK_ENV] = pass_env[KANBAN_TASK_ENV] = session_id
+    if home:
+        try:
+            sp = runner(seed_argv(hermes, {}, home, session_id, requested_by), capture_output=True, text=True,
+                        encoding="utf-8", timeout=60, env=env)
+            if sp.returncode != 0:
+                warnings.append(f"origin seed failed (exit {sp.returncode}): {scrub((sp.stderr or '').strip(), env)[:200]}")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            warnings.append(f"origin seed failed: {type(e).__name__}: {e}")
     # Fault hook: the case's `fault` (EVAL_FAULT, set per turn by the adapter) becomes the plugin's env-gated test
     # seam QKEEE_ERP_FAULT_INJECT. Cleared when the case has no fault, so a stale value never leaks into a turn.
     fault = base.get("EVAL_FAULT", "")
@@ -139,7 +179,7 @@ def run_turn(profile: str, session_id: str, requested_by: str, prompt: str, *, h
         resolved = find_session_id(scrub(text(e.stderr), env)) or resolved
         body, warns = strip_cli_noise(body)
         return {"reply_text": body, "tool_calls": [], "exit_code": 124, "job_token": None, "session_id": resolved,
-                "cli_warnings": warns}
+                "cli_warnings": warnings + warns}
     except OSError as e:
         return {"reply_text": scrub(f"could not start hermes: {e}", env), "tool_calls": [], "exit_code": 127, "job_token": None, "session_id": None,
                 "cli_warnings": []}
@@ -149,7 +189,7 @@ def run_turn(profile: str, session_id: str, requested_by: str, prompt: str, *, h
     reply, calls = parse_tool_calls(body)
     m = JOB_TOKEN.search(reply)
     return {"reply_text": reply, "tool_calls": calls, "exit_code": p.returncode, "job_token": m.group(1) if m else None,
-            "session_id": resolved, "cli_warnings": warns}
+            "session_id": resolved, "cli_warnings": warnings + warns}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -160,6 +200,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--prompt", required=True)
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     a = ap.parse_args(argv)
+    if not os.environ.get(HOME_ENV):
+        print(f"note: {HOME_ENV} is not set: no Kanban origin row is written, so the plugin sender will not resolve",
+              file=sys.stderr)
     result = run_turn(a.profile, a.session_id, a.requested_by, a.prompt, timeout=a.timeout)
     print(json.dumps(result))
     if not result["tool_calls"]:
