@@ -10,6 +10,7 @@ Runs the starter cases against the real dev-erp Hermes instance and `https://dem
 - The wrapper `evals/scripts/run_live_on_dxaipi.sh` calls `python3`, not `python`. The target host needs `python3` on its PATH.
 - The dev-erp Docker compose project running. Run `hermes` through the gateway container, never the terminal sidecar.
 - `qkeee-erp.env` present in the profile's `$HERMES_HOME` with the `demo_erp` credentials. The eval files never hold credentials.
+- `EVAL_HERMES_HOME` in `evals/env.eval`: the profile Hermes home as seen inside the container. `agent_turn_headless.py` writes a Kanban origin row for each turn there and sets `HERMES_KANBAN_TASK`, so the plugin resolves the requester on a headless turn (the gateway session reader is empty on `chat -q`). Without it every erp_* call is refused.
 - HTTP from `dxaipi` to `https://demo.qkeee.in`.
 - Four ERPNext test users (HR Manager, Accounts User, no-permission, System Manager) and no user for the unknown identity. See `docs/scratch/spec-erpnext-hermes-eval-suite/fixtures-and-environment.md` section 1. The seed script below creates them.
 

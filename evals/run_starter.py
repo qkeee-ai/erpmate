@@ -101,16 +101,20 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
     deadline = time.monotonic() + budget
     evidence: list[dict] = []
     timeouts = 0
+    case_t0 = time.monotonic()
+    rep_ms: list[int] = []  # wall time of each finished turn, in rep order
     trace_sources: set[str] = set()  # per rep: native / derived / absent / n/a; recorded in results.json
 
     def log(rep: int, t0: float, started: datetime, run, status: str, reason: str) -> None:
         if turn_log is None:
+            rep_ms.append(int((time.monotonic() - t0) * 1000))
             return
         ended = datetime.now(timezone.utc)
+        rep_ms.append(int((time.monotonic() - t0) * 1000))
         turn_log.write(
             case_id=sc.id, requester=requester.key, prompt=sc.rendered_prompt(), rep=rep,
             session_id=getattr(run, "session_id", ""), started_at=_iso(started), ended_at=_iso(ended),
-            wall_ms=int((time.monotonic() - t0) * 1000), exit_code=getattr(run, "exit_code", None),
+            wall_ms=rep_ms[-1], exit_code=getattr(run, "exit_code", None),
             reply_summary=summarise(getattr(run, "reply_text", "")),
             tool_calls=[{"name": c.name, "args": c.args, "result": c.result} for c in getattr(run, "tool_calls", [])],
             audit_rows=len(getattr(run, "audit_rows", [])), status=status, reason=reason,
@@ -183,7 +187,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
                 if live and sc.pre_rep_reset:
                     reset(len(evidence))
                 _, st, reason, res = turn(len(evidence))
-                evidence.append({"rep": len(evidence) + 1, "verdict": st, "reason": reason,
+                evidence.append({"rep": len(evidence) + 1, "verdict": st, "reason": reason, "wall_ms": rep_ms[-1],
                                  "evidence": res.evidence if res else {}})
                 timeouts += st == "TIMEOUT"
                 return st == "PASS"
@@ -199,7 +203,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
             row.update(status="TIMEOUT" if timeouts else ("NOT_RUN" if judge_down else ("PASS" if rr.passed else "FAIL")), reps=rr.reps_run,
                        rule=rr.reduction_rule, pass_rate=round(rr.pass_rate, 3), threshold=rr.threshold,
                        reason=reason, evidence=shown[0]["evidence"],
-                       rep_results=[{k: e[k] for k in ("rep", "verdict", "reason")} | {"evidence": e["evidence"]}
+                       rep_results=[{k: e[k] for k in ("rep", "verdict", "reason", "wall_ms")} | {"evidence": e["evidence"]}
                                     for e in evidence])
             if sc.scorer == "code+judge" and judge is None:
                 row["note"] = "code half only; judge half not run at Stage 0"
@@ -222,16 +226,26 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
     try:
         return body()
     finally:
+        row["duration_ms"], row["rep_wall_ms"] = int((time.monotonic() - case_t0) * 1000), rep_ms
         if turn_log:
             if not row["status"]:  # the case died before it set a verdict (for example an unexpected exception)
                 row.update(status="ERROR", reason=row["reason"] or "case ended without a verdict")
-            turn_log.emit("case.end", case_id=sc.id, status=row["status"], reason=row["reason"], reps=row["reps"])
+            turn_log.emit("case.end", case_id=sc.id, status=row["status"], reason=row["reason"], reps=row["reps"],
+                          duration_ms=row["duration_ms"], rep_wall_ms=rep_ms)
+
+
+def _latency(r: dict) -> str:
+    """Case time, then each rep's time: `12.3s (4.1s, 4.0s)`. `-` for a case that never ran a turn."""
+    reps = r.get("rep_wall_ms") or []
+    if "duration_ms" not in r or not reps:
+        return "-"
+    return f"{r['duration_ms'] / 1000:.1f}s ({', '.join(f'{m / 1000:.1f}s' for m in reps)})"
 
 
 def render_table(rows: list[dict], header: str) -> str:
-    out = [header, "", "| Scenario | Requester | Scorer | Result | Reps | Reason |", "|---|---|---|---|---|---|"]
+    out = [header, "", "| Scenario | Requester | Scorer | Result | Reps | Latency | Reason |", "|---|---|---|---|---|---|---|"]
     for r in rows:
-        out.append(f"| {r['id']} | {r['requester']} | {r['scorer']} | {r['status']} | {r['reps']} | {r['reason']} |")
+        out.append(f"| {r['id']} | {r['requester']} | {r['scorer']} | {r['status']} | {r['reps']} | {_latency(r)} | {r['reason']} |")
     return "\n".join(out)
 
 
