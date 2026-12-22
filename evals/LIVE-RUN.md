@@ -91,7 +91,7 @@ Each turn runs `hermes -p dev-erp chat -Q -q <prompt>` with `HERMES_SESSION_USER
 | `case.start` | a case begins | `requester` |
 | `turn.start` | before each agent turn (every turn, also one that times out) | `requester` |
 | `tool.call` | one per tool call in the turn (offline transport only: live `chat -q` gives no tool trace) | `tool`, `args_summary` (300 chars max, secrets masked) |
-| `turn.end` | after each turn, also on TIMEOUT | the turn summary: `requester`, `prompt`, `session_id`, `started_at`, `ended_at`, `wall_ms` (per-turn duration), `exit_code`, `reply_summary` (500 chars), `tool_calls`, `audit_rows` (count), `status` (`PASS`, `FAIL`, `TIMEOUT`, `BLOCKED`, `NO_RECORDING`, `ERROR`), `reason`, `audit_query_path` |
+| `turn.end` | after each turn, also on TIMEOUT | the turn summary: `requester`, `prompt`, `session_id`, `started_at`, `ended_at`, `wall_ms` (per-turn duration), `exit_code`, `reply_summary` (500 chars), `tool_calls`, `audit_rows` (count), `status` (`PASS`, `FAIL`, `TIMEOUT`, `BLOCKED`, `NO_RECORDING`, `ERROR`), `reason`, `audit_query_path`, `cli_warnings` (optional list of strings: the CLI banner and refusal lines the turn printed, e.g. `origin seed failed`; absent in old records) |
 | `case.end` | a case ends | `status`, `reason`, `reps` |
 | `cap.hit` | the run cap fires | `reason`: `run cap <N>s hit after <n>/<M> cases` |
 | `stall` | no activity for `EVAL_STALL_SECONDS` | `waiting_on`, `stalled_s` |
@@ -126,7 +126,7 @@ The runner also prints `[turn] <case> rep<n> <requester> -> <status> (<ms>ms)` p
 
 **Operator CLI envelope (why live `audit_rows` was 0).** The Operator CLI wraps every result as `{"ok": true, "result": {"data": [...], "count": N}}`. Earlier code read `data["data"]` from the wrapper, which is always empty, so live runs showed `audit_rows=0` / `empty_after_fallback` although the plugin had written rows. `LiveOperatorCliTransport.cli()` now unwraps the envelope (`_unwrap_envelope`), and the audit and oracle reads unwrap again defensively. If `ok` is false, rc is forced non-zero and the envelope `error` goes to stderr.
 
-**Reply noise.** `hermes chat` prints `Warning: Unknown toolsets: jev, qkeee_erp` to stdout at init. It is cosmetic: the tools are enabled (`hermes -p dev-erp tools list`). `agent_turn_headless.py` removes such lines (`strip_cli_noise`) from `reply_text` and returns them in `cli_warnings`, so scoring and `reply_summary` do not see them.
+**Reply noise.** `hermes chat` prints `Warning: Unknown toolsets: jev, qkeee_erp` to stdout at init. It is cosmetic: the tools are enabled (`hermes -p dev-erp tools list`). `agent_turn_headless.py` removes such lines (`strip_cli_noise`) from `reply_text` and returns them in `cli_warnings`, so scoring and `reply_summary` do not see them. The harness keeps them: each `turn.end` record carries `cli_warnings`, and each case row in `results.json` carries the de-duplicated list of all its turns, so a finished run can be read for `origin seed failed` without opening `turns.jsonl`.
 
 ## Progress notifier
 

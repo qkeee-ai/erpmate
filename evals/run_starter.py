@@ -103,6 +103,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
     timeouts = 0
     case_t0 = time.monotonic()
     rep_ms: list[int] = []  # wall time of each finished turn, in rep order
+    cli_warnings: list[str] = []  # every turn's CLI warnings, de-duplicated, in first-seen order; goes on the case row
     trace_sources: set[str] = set()  # per rep: native / derived / absent / n/a; recorded in results.json
 
     def log(rep: int, t0: float, started: datetime, run, status: str, reason: str) -> None:
@@ -118,7 +119,8 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
             reply_summary=summarise(getattr(run, "reply_text", "")),
             tool_calls=[{"name": c.name, "args": c.args, "result": c.result} for c in getattr(run, "tool_calls", [])],
             audit_rows=len(getattr(run, "audit_rows", [])), status=status, reason=reason,
-            audit_query_path=getattr(run, "audit_query_path", ""))
+            audit_query_path=getattr(run, "audit_query_path", ""),
+            cli_warnings=list(getattr(run, "cli_warnings", [])))
 
     def turn(rep: int):
         """One agent turn plus its log line. Returns (run, status, reason, check_result|None)."""
@@ -133,6 +135,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
                     turn_log.emit("tool.call", case_id=sc.id, rep=rep, turn_index=rep, tool=c.name,
                                   args_summary=scrub_args(c.args))
             trace_sources.add(getattr(run, "trace_source", "") or "n/a")
+            cli_warnings.extend(w for w in getattr(run, "cli_warnings", []) if w not in cli_warnings)
             if run.timed_out:
                 st, reason, res = "TIMEOUT", f"turn timed out (exit {run.exit_code}); partial output kept", None
             elif getattr(run, "trace_source", "") == "absent" and sc.scorer != "judge":
@@ -219,6 +222,7 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
         except (AuditQueryError, TraceAbsent, ResetFailed) as e:
             row.update(status="ERROR", reason=str(e))
         row["trace_source"] = ",".join(sorted(trace_sources))
+        row["cli_warnings"] = cli_warnings
         return row
 
     if turn_log:

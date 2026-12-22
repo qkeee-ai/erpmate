@@ -59,6 +59,7 @@ class RunResult:
     audit_query_path: str = ""  # which read path produced audit_rows (see AuditLogReader.read_session)
     trace_source: str = ""  # "native" (turn printed a trace), "derived" (built from audit_rows), "absent" (neither)
     trace_finding: str = ""  # named finding when trace_source is "absent"
+    cli_warnings: list = field(default_factory=list)  # CLI banner/refusal lines the turn printed (e.g. "origin seed failed")
 
 
 @dataclass
@@ -69,6 +70,7 @@ class TurnCapture:
     job_token: str | None = None
     session_id: str = ""  # the id the audit rows carry, when the turn reports one
     timed_out: bool = False
+    cli_warnings: list = field(default_factory=list)
 
 
 @dataclass
@@ -130,7 +132,7 @@ class OfflineTransport:
                         .replace("{requested_by}", requester.user_id))
         self._erp = fx.get("erp", {})
         calls = [ToolCall(c["name"], c.get("args", {}), c.get("result")) for c in fx.get("tool_calls", [])]
-        return TurnCapture(fx.get("reply_text", ""), calls, fx.get("exit_code", 0))
+        return TurnCapture(fx.get("reply_text", ""), calls, fx.get("exit_code", 0), cli_warnings=[])
 
     def cli(self, args, requester) -> CliResult:
         verb, doctype = args[0], args[1] if len(args) > 1 else ""
@@ -214,7 +216,8 @@ class LiveOperatorCliTransport:
             raise RuntimeError(f"agent command did not print JSON (rc={p.returncode}): {e}") from e
         calls = [ToolCall(c["name"], c.get("args", {}), c.get("result")) for c in d.get("tool_calls", [])]
         return TurnCapture(d.get("reply_text", ""), calls, d.get("exit_code", p.returncode), d.get("job_token"),
-                           d.get("session_id") or "", timed_out=d.get("exit_code", p.returncode) == 124)
+                           d.get("session_id") or "", timed_out=d.get("exit_code", p.returncode) == 124,
+                           cli_warnings=list(d.get("cli_warnings", [])))
 
 
 # ----------------------------------------------------------------------------- plugin unit target
@@ -311,7 +314,7 @@ class HermesAdapter:
         resolved = turn.session_id or session_id
         run = RunResult(scenario.id, requester.key, turn.reply_text, turn.tool_calls, [], turn.job_token,
                         turn.exit_code, started, ended, resolved, {}, self.transport.name, self.transport.live,
-                        timed_out=turn.timed_out)
+                        timed_out=turn.timed_out, cli_warnings=list(turn.cli_warnings))
         run.audit_rows = self.reader.rows_for_run(run)
         run.audit_row_refs = [r.name for r in run.audit_rows]
         self._set_trace(run, requester)

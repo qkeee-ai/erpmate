@@ -17,7 +17,7 @@ from evals.harness.timefmt import dual
 
 REQUIRED_FIELDS = ("case_id", "requester", "prompt", "rep", "session_id", "started_at", "ended_at", "wall_ms",
                    "exit_code", "reply_summary", "tool_calls", "audit_rows", "status", "reason")
-OPTIONAL_FIELDS = ("run_id", "audit_query_path", "mode")
+OPTIONAL_FIELDS = ("run_id", "audit_query_path", "mode", "cli_warnings")
 EVENT_FIELDS = ("ts", "run_id", "case_id", "rep", "turn_index", "elapsed_s", "event")
 EVENTS = ("run.start", "case.start", "turn.start", "tool.call", "turn.end", "case.end", "cap.hit", "run.end", "stall")
 ACTIVITY = ("turn.start", "turn.end", "tool.call", "stall")
