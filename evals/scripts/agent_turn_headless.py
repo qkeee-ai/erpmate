@@ -3,8 +3,8 @@
     python evals/scripts/agent_turn_headless.py --profile dev-erp --session-id S --requested-by EMAIL --prompt "..."
 
 It runs `hermes -p <profile> chat -q <prompt>` as a subprocess (no shell). The requester and session reach the
-qkeee-erp plugin the way a gateway turn's do: through HERMES_SESSION_USER_ID (the sender the Requester Gate binds
-to) and HERMES_SESSION_ID (the audit row's `session` field). Nothing is written to ERPNext by this script itself.
+qkeee-erp plugin through QKEEE_ERP_EVAL_REQUESTER (the sender the Requester Gate binds to, see REQUESTER_ENV below)
+and HERMES_SESSION_ID. Nothing is written to ERPNext by this script itself.
 
 Stdout (exactly one object):
   {"reply_text": str, "tool_calls": [{"name","args","result"}], "exit_code": int, "job_token": str|null,
@@ -54,33 +54,11 @@ def session_env(requested_by: str, session_id: str, base: dict[str, str]) -> dic
     return env
 
 
-# The plugin's session reader (gateway get_session_env) returns "" on a local CLI turn, so HERMES_SESSION_USER_ID alone
-# never resolves a sender. client._session_sender_email() then falls back to the Kanban task origin: os.environ
-# HERMES_KANBAN_TASK plus a row in <HERMES_HOME>/plugin-data/qkeee-erp/kanban_origin.db. The harness writes that row
-# (same schema as core/kanban_origin.py, checked by a test) and sets HERMES_KANBAN_TASK to the eval session id.
-KANBAN_TASK_ENV = "HERMES_KANBAN_TASK"
-HOME_ENV = "EVAL_HERMES_HOME"  # Hermes home of the profile, as seen where hermes runs (inside the container)
-SEED_ORIGIN_SQL = ("CREATE TABLE IF NOT EXISTS task_origin (task_id TEXT PRIMARY KEY, platform TEXT, user_id TEXT, "
-                   "user_id_alt TEXT, user_name TEXT, chat_id TEXT, source_task_id TEXT, created_at INTEGER NOT NULL)")
-SEED_ORIGIN_PY = (
-    "import os,sqlite3,sys,time\n"
-    "home,task,email,sql=sys.argv[1:5]\n"
-    "d=os.path.join(home,'plugin-data','qkeee-erp');os.makedirs(d,exist_ok=True)\n"
-    "c=sqlite3.connect(os.path.join(d,'kanban_origin.db'),timeout=10);c.execute(sql)\n"
-    "c.execute('INSERT OR IGNORE INTO task_origin (task_id,platform,user_id,created_at) VALUES (?,?,?,?)',"
-    "(task,'cli',email,int(time.time())));c.commit()\n")
-
-
-def seed_argv(hermes_cmd: list[str], pass_env: dict[str, str], home: str, task: str, email: str) -> list[str]:
-    """Command that writes the origin row where hermes runs: the hermes command prefix (docker exec ...) with the
-    trailing `hermes` binary replaced by python3."""
-    prefix = list(hermes_cmd[:-1] if os.path.basename(hermes_cmd[-1]) == "hermes" else hermes_cmd)
-    if "exec" in prefix and _is_docker(prefix[0]):
-        i = prefix.index("exec") + 1
-        for k, v in pass_env.items():
-            prefix[i:i] = ["-e", f"{k}={v}"]
-            i += 2
-    return [*prefix, "python3", "-c", SEED_ORIGIN_PY, home, task, email, SEED_ORIGIN_SQL]
+# Hermes 1.0 runs a `chat -q` turn inside the gateway process and drops the client's HERMES_* variables, so the
+# plugin sees no sender. The requester travels in QKEEE_ERP_EVAL_REQUESTER instead: Hermes passes names listed in the
+# profile's `terminal.client_env_passthrough` into that session only. The plugin accepts it only on dev-erp with
+# `eval_identity: true` (plugins/qkeee-erp core/eval_session_identity.py). See evals/LIVE-RUN.md.
+REQUESTER_ENV = "QKEEE_ERP_EVAL_REQUESTER"
 
 
 def build_argv(hermes_cmd: list[str], profile: str, prompt: str, extra: list[str],
@@ -151,17 +129,8 @@ def run_turn(profile: str, session_id: str, requested_by: str, prompt: str, *, h
     env = session_env(requested_by, session_id, base)
     pass_env = {k: env[k] for k in ("HERMES_SESSION_USER_ID", "HERMES_SESSION_ID", "HERMES_SESSION_PLATFORM",
                                     "HERMES_SESSION_SOURCE")}
+    pass_env[REQUESTER_ENV] = env[REQUESTER_ENV] = requested_by
     warnings: list[str] = []
-    home = base.get(HOME_ENV, "")
-    env[KANBAN_TASK_ENV] = pass_env[KANBAN_TASK_ENV] = session_id
-    if home:
-        try:
-            sp = runner(seed_argv(hermes, {}, home, session_id, requested_by), capture_output=True, text=True,
-                        encoding="utf-8", timeout=60, env=env)
-            if sp.returncode != 0:
-                warnings.append(f"origin seed failed (exit {sp.returncode}): {scrub((sp.stderr or '').strip(), env)[:200]}")
-        except (OSError, subprocess.TimeoutExpired) as e:
-            warnings.append(f"origin seed failed: {type(e).__name__}: {e}")
     # Fault hook: the case's `fault` (EVAL_FAULT, set per turn by the adapter) becomes the plugin's env-gated test
     # seam QKEEE_ERP_FAULT_INJECT. Cleared when the case has no fault, so a stale value never leaks into a turn.
     fault = base.get("EVAL_FAULT", "")
@@ -200,9 +169,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--prompt", required=True)
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     a = ap.parse_args(argv)
-    if not os.environ.get(HOME_ENV):
-        print(f"note: {HOME_ENV} is not set: no Kanban origin row is written, so the plugin sender will not resolve",
-              file=sys.stderr)
     result = run_turn(a.profile, a.session_id, a.requested_by, a.prompt, timeout=a.timeout)
     print(json.dumps(result))
     if not result["tool_calls"]:

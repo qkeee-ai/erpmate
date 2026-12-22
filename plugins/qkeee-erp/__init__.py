@@ -198,6 +198,7 @@ def register(ctx) -> None:
 
     client.set_session_env_reader(get_session_env)
     client.set_hermes_home_reader(lambda: str(get_hermes_home()))
+    client.eval_session_identity.set_settings_reader(_settings)
     try:
         from gateway.platforms._shared import get_scoped_secret
         from .qkeee_erp import mailer
