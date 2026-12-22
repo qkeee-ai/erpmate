@@ -18,10 +18,9 @@ fallback_providers:
 # stray unset block fails loudly in the log instead of silently going dead.
 # Model tiers: deepseek-v4.1-flash / glm-5.3-flash (1M ctx, tool-calling,
 # many providers each) for compression/vision/mcp/goal_judge/curator-style
-# work; nex-n2.5-mini (262K ctx, no tool calling, single provider) for
-# simple classifiers and short plain-text generation, always paired with a
-# glm-5.3-flash fallback_chain entry since it has no second provider of its
-# own. Primary and fallback are always different vendors.
+# work; deepseek-v4-flash for simple classifiers and short plain-text
+# generation, paired with a glm-5.3-flash fallback_chain entry. (It replaced
+# nex-n2.5-mini, which OpenRouter removed in 2026-12.) Primary and fallback are always different vendors.
 # `review` (the user-invoked /review subagent) is deliberately left on
 # "auto" — not background traffic, worth main-model quality.
 auxiliary:
@@ -43,36 +42,36 @@ auxiliary:
     fallback_chain:
       - {provider: openrouter, model: deepseek/deepseek-v4.1-flash}
   # Fast classifiers / short plain-text generations — none of these pass
-  # tools to the model, so nex-n2.5-mini's missing tool support doesn't matter.
-  # memory_query_rewrite has an 8s timeout; if nex-n2.5-mini's reasoning
+  # tools to the model.
+  # memory_query_rewrite has an 8s timeout; if deepseek-v4-flash's reasoning
   # makes it miss that, add `reasoning_effort: minimal` to that block.
   approval:
     provider: openrouter
-    model: nex-agi/nex-n2.5-mini
+    model: deepseek/deepseek-v4-flash
     fallback_chain:
       - {provider: openrouter, model: z-ai/glm-5.3-flash}
   memory_query_rewrite:
     provider: openrouter
-    model: nex-agi/nex-n2.5-mini
+    model: deepseek/deepseek-v4-flash
     fallback_chain:
       - {provider: openrouter, model: z-ai/glm-5.3-flash}
   title_generation:
     provider: openrouter
-    model: nex-agi/nex-n2.5-mini
+    model: deepseek/deepseek-v4-flash
     fallback_chain:
       - {provider: openrouter, model: z-ai/glm-5.3-flash}
   monitor:
     provider: openrouter
-    model: nex-agi/nex-n2.5-mini
+    model: deepseek/deepseek-v4-flash
     fallback_chain:
       - {provider: openrouter, model: z-ai/glm-5.3-flash}
   skills_hub:
     provider: openrouter
-    model: nex-agi/nex-n2.5-mini
+    model: deepseek/deepseek-v4-flash
     fallback_chain:
       - {provider: openrouter, model: z-ai/glm-5.3-flash}
   # mcp is MCP sampling: Hermes forwards the server's tools on the call
-  # (tools/mcp_tool_sampling.py), so it needs tool calling — not nex-mini.
+  # (tools/mcp_tool_sampling.py), so it needs tool calling.
   mcp:
     provider: openrouter
     model: z-ai/glm-5.3-flash
@@ -80,7 +79,7 @@ auxiliary:
       - {provider: openrouter, model: deepseek/deepseek-v4.1-flash}
   profile_describer:
     provider: openrouter
-    model: nex-agi/nex-n2.5-mini
+    model: deepseek/deepseek-v4-flash
     fallback_chain:
       - {provider: openrouter, model: z-ai/glm-5.3-flash}
   # Longer reasoning / JSON-structure work. glm-5.3-flash is the cheaper of

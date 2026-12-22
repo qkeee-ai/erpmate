@@ -2,7 +2,12 @@
 # shellcheck shell=sh
 # Enable the bundled google_meet plugin for the installed profile and
 # install its runtime deps. Idempotent. Non-fatal.
-# Set GOOGLE_MEET_PLUGIN_ENABLE=0 to skip.
+# Off unless GOOGLE_MEET_PLUGIN_ENABLE=1.
+#
+# Hermes 1.0: google_meet left core and is now the catalog plugin
+# `google-meet`. The root `meet install` below leaves root-owned files under
+# /opt/data/installs there, and the gateway crash-loops on them. Everything
+# after this paragraph describes Hermes 0.21; port it before enabling on 1.0.
 #
 # google_meet ships inside hermes-agent itself (plugins/google_meet), not
 # this profile's distribution, so unlike qkeee-erp there is no
@@ -54,7 +59,7 @@
 #
 # Runs after 016-profile-install, which writes /run/hermes-profile-name.
 
-[ "${GOOGLE_MEET_PLUGIN_ENABLE:-1}" = "0" ] && { echo "[google-meet] disabled via GOOGLE_MEET_PLUGIN_ENABLE=0"; exit 0; }
+[ "${GOOGLE_MEET_PLUGIN_ENABLE:-0}" = "0" ] && { echo "[google-meet] disabled (GOOGLE_MEET_PLUGIN_ENABLE=0)"; exit 0; }
 
 HERMES_HOME="${HERMES_HOME:-/opt/data}"
 NAME="$(cat /run/hermes-profile-name 2>/dev/null)"

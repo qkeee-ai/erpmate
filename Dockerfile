@@ -19,7 +19,8 @@ ARG JEV_REPO=https://github.com/kerpopule/hermes-jev-skills
 ARG JEV_REF=main
 # ARG JEV_REF=v0.22.1
 ARG LCM_REPO=https://github.com/stephenschoettler/hermes-lcm
-ARG LCM_REF=main
+# rc.2, not main: main (2026-12-07) is 9 commits behind it.
+ARG LCM_REF=release/v1.0.0-rc.2
 # ARG LCM_REF=<tag-or-sha>
 
 USER root
@@ -44,40 +45,6 @@ RUN git clone "${JEV_REPO}" /opt/jev-skills \
         > /opt/hermes-lcm/.build-ref \
     && rm -rf /opt/hermes-lcm/.git \
     && chmod -R a+rX,go-w /opt/hermes-lcm
-
-# Local patch for a google_meet join race: NousResearch/hermes-agent#74680 and
-# #118049 (item 4), both open/unfixed as of 2026-11-26. `_visible()` checks
-# count()/is_visible() immediately after `domcontentloaded`, before Meet's
-# client-rendered pre-join UI exists, misses the "Join now"/"Ask to join"
-# button, clicks nothing, and the bot sits there with a healthy-looking
-# status forever — no error, no real join request sent to Google. See
-# docker/patches/google-meet-join-race.py for the exact patch and how to
-# update it when the base image's meet_bot.py changes (it fails the build
-# loudly rather than silently no-op'ing against a future rewrite).
-COPY docker/patches/google-meet-join-race.py /tmp/
-RUN python3 /tmp/google-meet-join-race.py && rm /tmp/google-meet-join-race.py
-
-# Second google_meet patch, same floating-base-image caveat: #118049 item 5.
-# _ENABLE_CAPTIONS_JS dispatches a synthetic (isTrusted: false) KeyboardEvent
-# before admission is even confirmed — Meet ignores it and the captions
-# button doesn't exist pre-admission anyway, so captions never actually turn
-# on and the transcript stays empty forever with no error. Confirmed on
-# qk-prod-erp right after the join-race fix: clean join (inCall: true),
-# transcriptLines stuck at 0. See docker/patches/google-meet-captions-
-# untrusted-event.py for the exact patch (moves the toggle to a real,
-# trusted page.keyboard.press("c") fired once admission is confirmed).
-COPY docker/patches/google-meet-captions-untrusted-event.py /tmp/
-RUN python3 /tmp/google-meet-captions-untrusted-event.py && rm /tmp/google-meet-captions-untrusted-event.py
-
-# Third google_meet patch: Meet streams captions token-by-token AND revises
-# already-emitted words as more context arrives, but record_caption() only
-# dedupes on an exact (speaker, text) match — so every partial/corrected
-# version of the same utterance became its own transcript line. Confirmed on
-# qk-prod-erp: a ~13s utterance produced ~30 near-duplicate lines. See
-# docker/patches/google-meet-caption-dedup.py — buffers the growing line and
-# commits it once a different speaker starts or it goes quiet.
-COPY docker/patches/google-meet-caption-dedup.py /tmp/
-RUN python3 /tmp/google-meet-caption-dedup.py && rm /tmp/google-meet-caption-dedup.py
 
 # Email reply Cc fix (issue 01, email-reply-fidelity). The base image's
 # plugins/platforms/email/adapter.py never parses To/Cc, so a reply goes only
@@ -109,18 +76,17 @@ RUN python3 /tmp/email-reply-preserve-cc.py && rm /tmp/email-reply-preserve-cc.p
 #   016-profile-install   install the erpnext-hermes profile distribution
 #   017-jev-skills        jev installer; links into every profile, so it must
 #                         run after the profile exists
-#   018-google-meet-plugin  enable the bundled google_meet plugin (Playwright
-#                         Meet bot: join/transcribe/speak) and `hermes meet
-#                         install` its deps — v1 transcribe-only, no
-#                         --realtime (needs sudo apt-get the hermes user
-#                         doesn't have)
+#   018-google-meet-plugin  off by default: Hermes 1.0 moved google_meet out of
+#                         core, see the hook's header
 #   018-hermes-lcm        link + enable the LCM plugin (default + profiles)
 #   018-qkeee-erp-plugin  enable the profile's qkeee-erp plugin (gateway
 #                         ERPNext tools, Kanban requester origin)
 #   0185-qkeee-erp-setup  `hermes qkeee-erp setup --apply-profile-fixes`:
 #                         credentials move, plugin settings, toolsets, ssh
 #                         terminal; no erp_* tools until it is complete
-#   019-jev-init          first-boot jev setup: models suggest, doctor, routing
+#   019-jev-init          first-boot jev setup: models suggest, doctor, routing;
+#                         mirrors jev's key and settings to the root home, which
+#                         the shared Hermes 1.0 gateway reads
 #   0195-gateway-state    first-boot only: mark the custom profile
 #                         desired_state=running, default desired_state=stopped
 #                         — a plain gateway_state.json write, must run BEFORE

@@ -153,6 +153,9 @@ if [ "$PROVIDER" = basic ] && [ -z "${HERMES_DASHBOARD_BASIC_AUTH_SECRET:-}" ]; 
         mkdir -p /run/s6/container_environment
         tr -d '\n' < "$secret_file" > /run/s6/container_environment/HERMES_DASHBOARD_BASIC_AUTH_SECRET
         chmod 600 /run/s6/container_environment/HERMES_DASHBOARD_BASIC_AUTH_SECRET 2>/dev/null || true
+        # The gateway slot runs with-contenv as hermes. One file it cannot read
+        # here stops the gateway from starting (s6-envdir: Permission denied).
+        chown hermes:hermes /run/s6/container_environment/HERMES_DASHBOARD_BASIC_AUTH_SECRET
     fi
 fi
 
