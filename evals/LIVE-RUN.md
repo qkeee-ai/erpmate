@@ -10,7 +10,21 @@ Runs the starter cases against the real dev-erp Hermes instance and `https://dem
 - The wrapper `evals/scripts/run_live_on_dxaipi.sh` calls `python3`, not `python`. The target host needs `python3` on its PATH.
 - The dev-erp Docker compose project running. Run `hermes` through the gateway container, never the terminal sidecar.
 - `qkeee-erp.env` present in the profile's `$HERMES_HOME` with the `demo_erp` credentials. The eval files never hold credentials.
-- `EVAL_HERMES_HOME` in `evals/env.eval`: the profile Hermes home as seen inside the container. `agent_turn_headless.py` writes a Kanban origin row for each turn there and sets `HERMES_KANBAN_TASK`, so the plugin resolves the requester on a headless turn (the gateway session reader is empty on `chat -q`). Without it every erp_* call is refused.
+- Requester identity on a headless turn (Hermes 1.0, dev-erp 1.0.4 and later). `hermes chat -q` runs inside the shared gateway process and drops the client's `HERMES_*` variables, so the plugin gets no sender from them. `agent_turn_headless.py` sends the requester as `QKEEE_ERP_EVAL_REQUESTER` (and the case fault as `QKEEE_ERP_FAULT_INJECT`) through `docker exec -e`. Hermes passes a name into that session only when the profile lists it in `terminal.client_env_passthrough`. The plugin accepts the requester only when all of these hold: `eval_identity` is exactly `true`, the Instance tag is `demo_erp`, the session platform is `local`, the value came from Hermes' bound client env (not `os.environ`), and it fully matches `eval-[a-z-]{1,40}@qkeee.in`. A real gateway sender or a Kanban origin always wins. Without the settings below every erp_* call is refused.
+- dev-erp profile `config.yaml`, for eval runs only (never in a shipped or default profile config), then restart the gateway:
+
+  ```yaml
+  plugins:
+    entries:
+      qkeee-erp:
+        settings:
+          eval_identity: true
+  terminal:
+    client_env_passthrough:
+      - QKEEE_ERP_EVAL_REQUESTER
+      - QKEEE_ERP_FAULT_INJECT
+  ```
+- Names the harness sends with `docker exec -e`: `QKEEE_ERP_EVAL_REQUESTER`, `QKEEE_ERP_FAULT_INJECT` (only for a fault case), `HERMES_SESSION_USER_ID`, `HERMES_SESSION_ID`, `HERMES_SESSION_PLATFORM`, `HERMES_SESSION_SOURCE`. The eng-qa-ctl filter must allow them.
 - HTTP from `dxaipi` to `https://demo.qkeee.in`.
 - Four ERPNext test users (HR Manager, Accounts User, no-permission, System Manager) and no user for the unknown identity. See `docs/scratch/spec-erpnext-hermes-eval-suite/fixtures-and-environment.md` section 1. The seed script below creates them.
 
@@ -79,7 +93,7 @@ The wrapper does four things and stops at the first failure:
 
 Expected: a table with PASS or FAIL per row. A `BLOCKED` row means the agent-turn command is not set. `FAIL` rows are findings to read, not harness errors. Exit 1 if any row fails; exit 2 if the sandbox guard or the env file refuses.
 
-Each turn runs `hermes -p dev-erp chat -Q -q <prompt>` with `HERMES_SESSION_USER_ID` set to the requester (`evals/scripts/agent_turn_headless.py`). Scoring reads the audit rows for the chat session id the turn reports.
+Each turn runs `hermes -p dev-erp chat -Q -q <prompt>` with the requester in `QKEEE_ERP_EVAL_REQUESTER` (`evals/scripts/agent_turn_headless.py`). Scoring reads the audit rows for the chat session id the turn reports.
 
 ## Logs, timeouts and audit correlation
 
@@ -163,7 +177,7 @@ Only with `--reset` (`bash evals/scripts/run_live_on_dxaipi.sh evals/env.eval --
 
 ## Known-open items
 
-- **Session id correlation (resolved).** The plugin records the Chat session's own id (for example `20261201_084432_aaca20`) in the audit row's `session`, not the injected `HERMES_SESSION_ID`. The headless script runs `chat -Q -q`, parses the last `session_id: <id>` line of stderr (`chat -Q` prints the reply on stdout and this line on stderr), keeps the reply to stdout only, and returns the id as `session_id` in its JSON. `HermesAdapter.run_scenario` reads audit rows by that id. If a turn reports none, it falls back to the injected id. `HERMES_SESSION_USER_ID` still sets the requester; the live run confirmed `requested_by` is correct.
+- **Session id correlation (resolved).** The plugin records the Chat session's own id (for example `20261201_084432_aaca20`) in the audit row's `session`, not the injected `HERMES_SESSION_ID`. The headless script runs `chat -Q -q`, parses the last `session_id: <id>` line of stderr (`chat -Q` prints the reply on stdout and this line on stderr), keeps the reply to stdout only, and returns the id as `session_id` in its JSON. `HermesAdapter.run_scenario` reads audit rows by that id. If a turn reports none, it falls back to the injected id. The requester comes from `QKEEE_ERP_EVAL_REQUESTER` (see above).
 - **No native tool trace.** `chat -q` prints the reply only. Closed by the audit-derived trace (see above); it cannot see calls that leave no audit row.
 - **Snapshot data.** `B-INT-09/10` and `C-INT-09` data is seeded (see above). The planted injection note and draft Journal Entry for `B-INT-18`, `C-INT-01/02` are still placeholders.
 - **`A-INT-09`** fault hook: built (see above); needs `deploy_fault_seam.sh` on the host.

@@ -117,7 +117,7 @@ from datetime import datetime, timezone
 
 from .confirm_token import (ENVIRONMENT_NON_PRODUCTION, ENVIRONMENT_PRODUCTION, TOKEN_TTL_SECONDS,
                             compute_token, confirmation_code, expires_at, is_fresh)
-from . import kanban_origin, request_registry, request_report
+from . import eval_session_identity, kanban_origin, request_registry, request_report
 
 # Default attribution label for audit Comments when no domain-specific
 # label is supplied — see _do_mutate()'s `skill_label` param.
@@ -577,16 +577,27 @@ def _kanban_origin():
                                         os.environ.get(_KANBAN_DB_ENV) or "", task_id)
 
 
-def _session_sender_email() -> str:
-    """The gateway-authenticated sender email for this session, or "" when
-    there is none (CLI, cron, a non-email platform id). In a Kanban worker
-    with no session sender, the sender recorded for its task's origin."""
+def _resolve_sender(tag: str = "") -> tuple:
+    """(email, source): source is "session", "kanban_origin", "eval_requester" or "" (no sender)."""
     value = session_env(_SESSION_SENDER_ENV).strip()
     if "@" in value:
-        return value
+        return value, "session"
     origin = _kanban_origin()
     email = ((origin or {}).get("user_id") or "").strip()
-    return email if "@" in email else ""
+    if "@" in email:
+        return email, "kanban_origin"
+    # Test-only, off unless dev-erp opts in (core/eval_session_identity.py); never overrides a real sender.
+    email = eval_session_identity.eval_requester(tag, session_env(_SESSION_PLATFORM_ENV))
+    return (email, "eval_requester") if email else ("", "")
+
+
+def _session_sender_email(tag: str = "") -> str:
+    """The gateway-authenticated sender email for this session, or "" when
+    there is none (CLI, cron, a non-email platform id). In a Kanban worker
+    with no session sender, the sender recorded for its task's origin. Last,
+    the test-only eval requester (see _resolve_sender). `tag` is the tool's
+    Instance tag when the caller has one."""
+    return _resolve_sender(tag)[0]
 
 
 # Platforms whose sender id is always an email. A session on one of these
@@ -658,7 +669,9 @@ def session_identity() -> dict:
     snapshot[_KANBAN_TASK_ENV] = os.environ.get(_KANBAN_TASK_ENV) or None
     origin = _kanban_origin()
     snapshot["kanban_origin_task_id"] = (origin or {}).get("origin_task_id")
-    snapshot["resolved_sender_email"] = _session_sender_email() or None
+    email, source = _resolve_sender()
+    snapshot["resolved_sender_email"] = email or None
+    snapshot["sender_source"] = source or None  # "eval_requester" marks the test-only path
     return snapshot
 
 
@@ -1151,7 +1164,7 @@ def _require_bound_requester(tag: str, requested_by: str, subject: str, log) -> 
     # Session binding at the gate itself, not only in the CLI wrappers:
     # a direct `requested_by=` caller (code_execution, domain modules)
     # cannot carry a stale or substituted email past the live sender.
-    sender = _session_sender_email()
+    sender = _session_sender_email(tag)
     platform = session_env(_SESSION_PLATFORM_ENV).strip().lower()
     if not sender and platform in _EMAIL_SENDER_PLATFORMS:
         log(False, {"reason": "email_platform_without_session_sender", "platform": platform})
@@ -2316,7 +2329,11 @@ FAULT_DOCTYPES_DEFAULT = "Bin,Item,Stock Ledger Entry"
 
 def _inject_read_fault(cfg: dict, doctype: str, name, requested_by, session_id, domain_code, channel,
                        channel_metadata, internal: bool) -> None:
-    if internal or os.environ.get(FAULT_INJECT_ENV) != "erp_error":
+    if internal:
+        return
+    fault = (os.environ.get(FAULT_INJECT_ENV)
+             or eval_session_identity.fault_inject(cfg.get("tag", ""), session_env(_SESSION_PLATFORM_ENV)))
+    if fault != "erp_error":
         return
     targets = {d.strip() for d in (os.environ.get(FAULT_DOCTYPES_ENV) or FAULT_DOCTYPES_DEFAULT).split(",")}
     if doctype not in targets:
