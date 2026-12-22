@@ -80,7 +80,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                    help="also write the Profile settings the prerequisites need (toolsets, terminal)")
 
     _common(sub.add_parser("health", help="connectivity, auth and role gaps (as the bot account)"), False)
-    sub.add_parser("whoami", help="the gateway session identity this process sees (no network)")
+    p = sub.add_parser("whoami", help="the gateway session identity this process sees (no network)")
+    _common(p, False)
     sub.add_parser("list-envs", help="Instance tags with a full credential set (no network)")
     sub.add_parser("list-ops", help="every registered write operation and its arguments")
 
@@ -164,7 +165,7 @@ class OperatorCli:
             return self._setup(args)
         if cmd == "whoami":
             from .qkeee_erp.core import client
-            return _print_ok(client.session_identity())
+            return _print_ok(client.session_identity(args.tag or ""))
         if cmd == "list-envs":
             from .qkeee_erp.core import client
             return _print_ok({"configured_tags": client.list_configured_tags()})
@@ -184,7 +185,7 @@ class OperatorCli:
                 print("ERROR: refused, nothing was sent: --requested-by is blank", file=sys.stderr)
                 return EXIT_REFUSED
         tools = erp_tools.ErpTools(settings=lambda: values,
-                                   requester=lambda: _cli_requester(requester),
+                                   requester=lambda: _cli_requester(requester, args.tag or ""),
                                    audit=lambda tool_args: _cli_audit(cmd, tool_args))
         if cmd == "init-bot":
             return _init_bot(args, tools.tag({"tag": args.tag}), requester)
@@ -222,11 +223,11 @@ def _print_items(rows) -> None:
         print(f"{line} {r['reason']}" if r["reason"] else line.rstrip())
 
 
-def _cli_requester(requester: str) -> str:
+def _cli_requester(requester: str, tag: str = "") -> str:
     from .qkeee_erp.core import client
     # Refuses a --requested-by that names someone other than a gateway
     # sender, should this ever run inside a session.
-    return client.resolve_requested_by(requester)
+    return client.resolve_requested_by(requester, tag)
 
 
 def _cli_audit(cmd: str, tool_args: dict) -> dict:
@@ -311,7 +312,7 @@ def _init_bot(a, tag: str, requester: str) -> int:
     from .qkeee_erp import init_bot
     from .qkeee_erp.core import client
     try:
-        requester = _cli_requester(requester)
+        requester = _cli_requester(requester, tag)
         domains = init_bot.resolve_domains(a.domains)
         if a.dry_run:
             init_bot.run_dry_run(tag, requester, domains, a.strip_stock_roles)

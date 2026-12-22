@@ -658,24 +658,25 @@ _SESSION_IDENTITY_ENVS = (
 )
 
 
-def session_identity() -> dict:
+def session_identity(tag: str = "") -> dict:
     """Diagnostic snapshot of the gateway identity env vars this process
     sees, plus the sender email resolve_requested_by() would bind to.
     No network call. On Google Chat, USER_ID is the sender email when the
     event carried one, else the stable `users/{id}`; USER_ID_ALT is
     `users/{id}`. In a Kanban worker it also names the task and the task
-    whose recorded origin supplied the sender."""
+    whose recorded origin supplied the sender. `tag` is the Instance tag
+    the caller knows, if any; "" falls back to the plugin setting active_env."""
     snapshot = {name: session_env(name) or None for name in _SESSION_IDENTITY_ENVS}
     snapshot[_KANBAN_TASK_ENV] = os.environ.get(_KANBAN_TASK_ENV) or None
     origin = _kanban_origin()
     snapshot["kanban_origin_task_id"] = (origin or {}).get("origin_task_id")
-    email, source = _resolve_sender()
+    email, source = _resolve_sender(tag)
     snapshot["resolved_sender_email"] = email or None
     snapshot["sender_source"] = source or None  # "eval_requester" marks the test-only path
     return snapshot
 
 
-def resolve_requested_by(cli_value: str) -> str:
+def resolve_requested_by(cli_value: str, tag: str = "") -> str:
     """CLI-level requested_by resolution, called from `_cli()`,
     execute_write.py and confirm_token.py.
 
@@ -702,7 +703,7 @@ def resolve_requested_by(cli_value: str) -> str:
     cryptographic binding. The bot-identity guard in
     `_validate_prod_requester()` holds either way."""
     value = (cli_value or "").strip()
-    sender = _session_sender_email()
+    sender = _session_sender_email(tag)
     if not sender:
         return value
     if not value:

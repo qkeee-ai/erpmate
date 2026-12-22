@@ -482,7 +482,7 @@ class ErpTools:
     def _discover(self, args):
         action = args.get("action")
         if action == "whoami":
-            return _ok(client.session_identity())
+            return _ok(client.session_identity(self.tag(args)))
         if action == "health":
             return _ok({**client.health_check(self.tag(args)), "mode": self._mode()})
         if action == "bot_permissions":

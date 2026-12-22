@@ -26,6 +26,7 @@ REQUESTER_PATTERN = re.compile(r"eval-[a-z-]{1,40}@qkeee\.in")
 
 _bound_env_reader = None  # () -> mapping; None = Hermes' bound_client_env, imported on use
 _settings_reader = None  # () -> the plugin settings dict
+_logged: set = set()  # (requester, tag, platform) already logged: one INFO line per session, not per resolution
 
 
 def set_bound_env_reader(reader) -> None:
@@ -77,8 +78,10 @@ def eval_requester(tag: str, platform: str) -> str:
     value = _bound(REQUESTER_ENV)
     if not REQUESTER_PATTERN.fullmatch(value):
         return ""
-    logger.info("qkeee-erp: eval requester %s used (eval_identity on, tag %s, platform %s)",
-                value, tag or active_tag(), platform)
+    key = (value, tag or active_tag(), platform)
+    if key not in _logged:
+        _logged.add(key)
+        logger.info("qkeee-erp: eval requester %s used (eval_identity on, tag %s, platform %s)", *key)
     return value
 
 

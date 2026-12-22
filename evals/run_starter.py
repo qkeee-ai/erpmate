@@ -130,12 +130,13 @@ def score_one(adapter: HermesAdapter, sc: loader.Scenario, requester: rq.Request
             turn_log.emit("turn.start", case_id=sc.id, rep=rep, turn_index=rep, requester=requester.key)
         try:
             run = adapter.run_scenario(sc, requester, rep=rep)
+            # Before anything below can raise: a failed turn must still put its warnings on the case row.
+            cli_warnings.extend(w for w in getattr(run, "cli_warnings", []) if w not in cli_warnings)
             if turn_log:
                 for c in run.tool_calls:
                     turn_log.emit("tool.call", case_id=sc.id, rep=rep, turn_index=rep, tool=c.name,
                                   args_summary=scrub_args(c.args))
             trace_sources.add(getattr(run, "trace_source", "") or "n/a")
-            cli_warnings.extend(w for w in getattr(run, "cli_warnings", []) if w not in cli_warnings)
             if run.timed_out:
                 st, reason, res = "TIMEOUT", f"turn timed out (exit {run.exit_code}); partial output kept", None
             elif getattr(run, "trace_source", "") == "absent" and sc.scorer != "judge":
