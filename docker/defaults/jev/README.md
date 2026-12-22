@@ -11,12 +11,14 @@ With no file here (and no `JEV_ROUTING_FILE`), first boot falls back to
 
 To change routing on an already-initialised profile, edit
 `<profile>/jev/routing.json` in the volume (or delete it and restart to
-re-seed). The baked file only affects new profiles.
+re-seed). The baked file only affects new profiles. On Hermes 1.0 the shared
+gateway reads `/opt/data/jev/routing.json` (seeded from the profile by
+`019-jev-init`): edit that one for chat turns.
 
 ## Dev and test pools: `routing.dev.json`
 
-Same settings as `routing.json`, but every tier uses only DeepSeek and Nex
-AGI models with tool calling (OpenRouter catalog 2026-10-22, USD per 1M
+Same settings as `routing.json`, but every tier uses only DeepSeek models
+with tool calling (OpenRouter catalog 2026-10-22, USD per 1M
 tokens in/out):
 
 | Tier | Lead (general) | Price | Vision lead |
@@ -28,10 +30,9 @@ tokens in/out):
 `exclude` also blocks `anthropic/*`, `openai/*`, `google/*`, `moonshotai/*`
 and `x-ai/*`, so no pool edit can reach them by mistake. Jev takes the first
 usable model of a pool and skips one whose context is too small, so the
-163K/262K models (deepseek-v3.2, nex-n2.5-pro) sit behind a 1M model or
-after the lead. nex-n2.5-pro has one provider and no uptime data, so it is
-never a lead. Left out: nex-n2.5-mini (no tool calling) and the `:batch`
-SKU.
+163K model (deepseek-v3.2) sits behind a 1M model or after the lead. Left
+out: the `:batch` SKU. The Nex AGI models were dropped in 2026-12, when
+OpenRouter removed them.
 
 Use it on a new profile: set `JEV_ROUTING_FILE=/opt/defaults/jev/routing.dev.json`.
 On an existing profile (its routing.json is never overwritten): back up

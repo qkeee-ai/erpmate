@@ -335,11 +335,11 @@ s6 runs `/etc/cont-init.d/*` in lexicographic order. Base-image hooks are unmark
 | `0158-erp-skills-unlock` | Gives `skills/qkeee-erp` back to hermes so the profile install/update can rewrite it |
 | `016-profile-install` | Installs this distribution on first boot; records its skill inventory to `.distribution-skills` |
 | `017-jev-skills` | Runs the jev installer — CLI, `hermes-jev` + `hermes-handoff` plugins, per-profile shims |
-| `018-google-meet-plugin` | Enables the bundled `google_meet` plugin and runs `hermes meet install` (Playwright + Chromium check) — v1 transcribe-only |
+| `018-google-meet-plugin` | Off by default. Hermes 1.0 moved `google_meet` out of core; the hook still targets 0.21 |
 | `018-hermes-lcm` | Links and enables the `hermes-lcm` plugin, sets `context.engine: lcm` |
 | `018-qkeee-erp-plugin` | Enables the profile's `qkeee-erp` plugin |
 | `0185-qkeee-erp-setup` | Runs `hermes qkeee-erp setup --apply-profile-fixes` (credentials move, plugin settings, toolsets, ssh terminal, exclusive terminal target, Isolation probe through the sidecar); retries while incomplete (`QKEEE_ERP_SETUP_ATTEMPTS`, default 3, for a sidecar still starting), then warns. `QKEEE_ERP_SETUP=0` skips |
-| `019-jev-init` | Seeds `<profile>/jev/routing.json`, runs `jev doctor`, writes the routing mode |
+| `019-jev-init` | Seeds `<profile>/jev/routing.json`, runs `jev doctor`, writes the routing mode; mirrors jev's key and settings to `/opt/data` |
 | `0195-gateway-state` | First boot only: marks this profile `desired_state=running` and `default` stopped |
 | `0196-dashboard-auth` | Resolves dashboard auth; mirrors creds into the default home; stops a crash-loop |
 | `0197-skills-lockdown` | Restricts the profile to the skills it ships |
@@ -391,6 +391,9 @@ Pools ship in [`docker/defaults/jev/routing.json`](./docker/defaults/jev/routing
 | `JEV_ROUTING_FILE` | Use a mounted `routing.json` instead of the baked default. |
 | `JEV_ROUTING_PREFER_SUGGEST` | `1` = let `jev models suggest --write` pick pools from the catalog. Cheaper on paper, but blind to the workload. |
 | `JEV_INIT_PROFILES` / `JEV_INIT_ENABLE` | Target profiles; `0` skips jev init entirely. |
+| `JEV_ROOT_MIRROR` | `0` stops the mirror to the root home (below). |
+
+On Hermes 1.0 one gateway serves every profile. It runs with `HERMES_HOME=/opt/data` and does not load a profile's `.env`, so jev would find no key and no settings there and stay off with no error. `019-jev-init` therefore mirrors them at boot: `OPENROUTER_API_KEY` from the profile's `.env` into `/opt/data/.config/jev/credentials-openrouter` (every boot, when `JEV_PROVIDER=openrouter`; restart after a key rotation), and `routing.json` and `state.json` into `/opt/data/jev/` (only when absent). For chat turns, edit the files in `/opt/data/jev/` and read decisions in `/opt/data/logs/jev-decisions.jsonl`.
 
 ### Context management: LCM
 
@@ -402,19 +405,7 @@ LCM supersedes manual context tuning for long-running sessions — but `compress
 
 ### Google Meet bot
 
-[`plugins/google_meet`](https://github.com/NousResearch/hermes-agent/blob/main/plugins/google_meet/README.md) ships inside hermes-agent itself, not this distribution. `018-google-meet-plugin` enables it (it's bundled, so no capability-consent prompt) and runs `hermes meet install`, which syncs the `google-meet` extra (Playwright, websockets) and confirms the Chromium this image already pins at build time for the browser tool. `GOOGLE_MEET_PLUGIN_ENABLE=0` skips both.
-
-The install step runs as **root**, not the usual `hermes` user: in this image it writes the extra straight into the sealed `/opt/hermes/.venv` rather than a per-profile generation, and that venv is root-owned with write stripped for group/other. The hook chowns any `installs/` it also wrote under the profile back to `hermes` afterward.
-
-Only v1 (Playwright joins `meet.google.com/...`, scrapes live captions to a transcript) is installed by default — the same default upstream ships. Realtime speech-out (`meet_join mode='realtime'`) additionally needs `pulseaudio-utils`, which upstream's `hermes meet install --realtime` installs via `sudo apt-get`; the gateway container runs as the unprivileged `hermes` user with no sudo, so that step is left to the operator: add `pulseaudio-utils` to this Dockerfile's apt-get layer, rebuild, then run `docker compose exec hermes hermes meet install --realtime --yes` and set an `OPENAI_API_KEY` for the Realtime session. Remote node hosting (v3, running the bot on a different machine than the gateway) is likewise an operator-run opt-in (`hermes meet node run` / `node approve`), not something this boot hook sets up.
-
-The Dockerfile also carries two local patches for open upstream bugs in `meet_bot.py`, both still unfixed as of 2026-11-26:
-
-- [`docker/patches/google-meet-join-race.py`](./docker/patches/google-meet-join-race.py) (NousResearch/hermes-agent#74680, #118049 item 4): the pre-join button check doesn't wait for Meet's client-rendered UI, so the bot can silently never click "Join now"/"Ask to join" while `meet status` still looks healthy — no error, and zero join attempts show up in Google Admin's Meet logs.
-- [`docker/patches/google-meet-captions-untrusted-event.py`](./docker/patches/google-meet-captions-untrusted-event.py) (NousResearch/hermes-agent#118049 item 5): the captions toggle is a synthetic, untrusted `KeyboardEvent` fired before admission — Meet ignores it, so even a clean join leaves the transcript empty forever with no error.
-- [`docker/patches/google-meet-caption-dedup.py`](./docker/patches/google-meet-caption-dedup.py) (no upstream issue filed yet): Meet streams captions token-by-token and revises already-emitted words, but `record_caption()` only dedupes on an exact match — a single utterance produced dozens of near-duplicate partial lines. The patch buffers the growing/revising line and commits it once a different speaker starts or it goes quiet.
-
-Both fail the build loudly if the base image's `meet_bot.py` no longer matches the text they expect, since they patch a floating `:latest` base image; if that happens, check whether the upstream issues got fixed and drop the patch, or re-capture the live file and update it.
+Off by default since Hermes 1.0 (`GOOGLE_MEET_PLUGIN_ENABLE=0`). Google Meet left the Hermes core and is now the catalog plugin `google-meet`. The three local `meet_bot.py` patches (join race, captions toggle, caption dedup) targeted the old bundled plugin and stopped the image build, so they were removed; they remain in the git history if the fixes are ported to the catalog plugin. Do not enable `018-google-meet-plugin` on 1.0 as it is: its root `meet install` leaves root-owned files under `/opt/data/installs`, and the gateway then crash-loops.
 
 ### Skill lockdown
 

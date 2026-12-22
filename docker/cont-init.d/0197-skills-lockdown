@@ -88,9 +88,9 @@ keep_extra = {
 }
 
 from agent.skill_utils import is_excluded_skill_path
-from tools.skill_usage import _read_skill_name
+from tools.skill_usage import read_skill_name
 from tools.skills_sync_bundled_ops import remove_pristine_bundled_skills, set_bundled_skills_opt_out
-from tools.skills_tool import _find_all_skills
+from tools.skills_tool import find_all_skills
 from utils import atomic_roundtrip_yaml_update
 
 try:
@@ -120,7 +120,7 @@ for dirpath, dirnames, filenames in os.walk(skills_root, followlinks=True):
     skill_md = Path(dirpath) / "SKILL.md"
     if is_excluded_skill_path(skill_md):
         continue
-    names = {skill_md.parent.name, _read_skill_name(skill_md, fallback=skill_md.parent.name)}
+    names = {skill_md.parent.name, read_skill_name(skill_md, fallback=skill_md.parent.name)}
     names.discard("")
     rel = os.path.relpath(dirpath, skills_root).replace(os.sep, "/")
     found[rel] = names
@@ -211,7 +211,7 @@ else:
 # skip_disabled=True means "ignore the current disabled state", i.e. scan
 # everything — otherwise the denylist would shrink on every boot as already
 # disabled skills dropped out of the scan and got re-enabled.
-installed = {s["name"] for s in _find_all_skills(skip_disabled=True)}
+installed = {s["name"] for s in find_all_skills(skip_disabled=True)}
 disabled = sorted(installed - allowed - keep_extra - set(ESSENTIAL_SKILLS))
 
 atomic_roundtrip_yaml_update(home / "config.yaml", "skills.disabled", disabled)

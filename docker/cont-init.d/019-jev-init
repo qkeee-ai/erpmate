@@ -15,6 +15,12 @@
 #   JEV_INIT_PROFILES          space-separated profiles ("default" = $HERMES_HOME);
 #                              default: $HERMES_PROFILE_NAME
 #   JEV_ROUTING_MODE           on | shadow | off   (default: on)
+#   JEV_ROOT_MIRROR            1 | 0 (default: 1) — Hermes 1.0 serves every
+#                              profile from one gateway whose HERMES_HOME is
+#                              the root home and which does not load a
+#                              profile's .env. jev reads os.environ and
+#                              HERMES_HOME, so without a mirror it finds no key
+#                              and no settings there and is silently off
 #   JEV_SKILLS_MODE            on | off            (default: on) — jev-driven
 #                              skill selection (`/jev skills`); no shadow rung
 #
@@ -39,6 +45,42 @@ case "$SKILLS" in on|off) ;; *) echo "[jev-init] WARNING: bad JEV_SKILLS_MODE=$S
 
 # jev resolves the profile from HERMES_HOME (profiles/<name> => that profile).
 jrun() { HOME=/opt/data HERMES_HOME="$H" s6-setuidgid hermes "$@"; }
+
+# The first named profile is the one mirrored to the root home.
+MIRROR=""
+if [ "${JEV_ROOT_MIRROR:-1}" != "0" ]; then
+    for name in $TARGETS; do
+        [ "$name" = default ] && continue
+        [ -d "$HERMES_HOME/profiles/$name" ] && { MIRROR="$name"; break; }
+    done
+fi
+
+# Key: copied into jev's own 0600 credentials file on every boot, so a key
+# rotated in the profile's .env is picked up by a restart. Only when the operator
+# chose OpenRouter for jev; never printed.
+if [ -n "$MIRROR" ] && [ "${JEV_PROVIDER:-}" = openrouter ]; then
+    H="$HERMES_HOME"
+    PYTHONPATH=/opt/jev-skills jrun python3 - "$HERMES_HOME/profiles/$MIRROR/.env" <<'PY' \
+        || echo "[jev-init] WARNING: could not mirror the jev key to the root home" >&2
+import sys
+
+from jevkit import keystore
+
+key = ""
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        for line in fh:
+            if line.startswith("OPENROUTER_API_KEY="):
+                key = line.split("=", 1)[1].split(" #")[0].strip().strip("\"'")
+except OSError:
+    pass
+if not key:
+    print("[jev-init] no OPENROUTER_API_KEY in the profile .env; jev key not mirrored")
+elif keystore._from_file("openrouter") != key:
+    keystore.store(key, hermes=False, provider="openrouter")
+    print("[jev-init] jev key mirrored to", keystore.credentials_file_for("openrouter"))
+PY
+fi
 
 for name in $TARGETS; do
     if [ "$name" = default ]; then H="$HERMES_HOME"; else H="$HERMES_HOME/profiles/$name"; fi
@@ -181,4 +223,16 @@ PY
         echo "$tag doctor after init: $doc"
     fi
 done
+
+# Settings: gap-fill only. An existing root file is the operator's and wins.
+if [ -n "$MIRROR" ]; then
+    H="$HERMES_HOME"
+    jrun mkdir -p "$H/jev"
+    for f in routing.json state.json; do
+        if [ ! -e "$H/jev/$f" ] && [ -f "$H/profiles/$MIRROR/jev/$f" ]; then
+            jrun cp "$H/profiles/$MIRROR/jev/$f" "$H/jev/$f" \
+                && echo "[jev-init] mirrored jev/$f from $MIRROR to the root home"
+        fi
+    done
+fi
 exit 0

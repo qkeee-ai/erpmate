@@ -40,11 +40,9 @@
         "openrouter:openai/gpt-oss-120b",
         "openrouter:qwen/qwen3-30b-a3b-instruct-2507",
         "openrouter:nvidia/nemotron-3.5-lightning",
-        "openrouter:upstage/solar-mini4",
         "openrouter:qwen/qwen3-32b"
       ],
       "vision": [
-        "openrouter:inclusionai/ling-3.0-flash-vl",
         "openrouter:qwen/qwen3.7-flash",
         "openrouter:google/gemma-4-26b-a4b-it",
         "openrouter:mistralai/ministral-3b-2512",
@@ -56,14 +54,11 @@
         "openrouter:qwen/qwen3-30b-a3b-instruct-2507",
         "openrouter:ibm-granite/granite-4.2-8b",
         "openrouter:qwen/qwen3-coder-30b-a3b-instruct",
-        "openrouter:qwen/qwen3-32b",
-        "openrouter:poolside/laguna-xs-2.1"
+        "openrouter:qwen/qwen3-32b"
       ],
       "writing": [
         "openrouter:mistralai/mistral-nemo",
-        "openrouter:inception/mercury-2.5",
         "openrouter:google/gemma-3-12b-it",
-        "openrouter:upstage/solar-mini4",
         "openrouter:mistralai/ministral-8b-2512"
       ],
       "research": [
@@ -76,7 +71,7 @@
     },
     "medium": {
       "general": [
-        "openrouter:nex-agi/nex-n2.5-pro",
+        "openrouter:deepseek/deepseek-v4.1-flash",
         "openrouter:bytedance-seed/seed-2.0-mini",
         "openrouter:z-ai/glm-5.3-flash",
         "openrouter:deepseek/deepseek-v3.2",
@@ -85,8 +80,6 @@
       ],
       "vision": [
         "openrouter:qwen/qwen3.5-flash-02-23",
-        "openrouter:bytedance-seed/seed-1.6-flash",
-        "openrouter:qwen/qwen3-vl-32b-instruct",
         "openrouter:xiaomi/mimo-v2.6-flash",
         "openrouter:qwen/qwen3-vl-30b-a3b-instruct",
         "openrouter:z-ai/glm-4.6v"
@@ -96,14 +89,12 @@
         "openrouter:qwen/qwen3-coder-flash",
         "openrouter:mistralai/codestral-2508",
         "openrouter:qwen/qwen3-coder",
-        "openrouter:openai/gpt-5.1-codex-mini",
-        "openrouter:mistralai/devstral-2512"
+        "openrouter:openai/gpt-5.1-codex-mini"
       ],
       "writing": [
         "openrouter:mistralai/mistral-small-2603",
         "openrouter:cohere/command-a-plus",
         "openrouter:qwen/qwen3.6-plus",
-        "openrouter:mistralai/mistral-medium-3.1",
         "openrouter:mistralai/mistral-large-2512"
       ],
       "research": [
@@ -126,8 +117,7 @@
         "openrouter:google/gemini-3.1-pro-preview",
         "openrouter:anthropic/claude-opus-5.5",
         "openrouter:anthropic/claude-sonnet-5.5",
-        "openrouter:openai/gpt-5.1",
-        "openrouter:qwen/qwen3-vl-235b-a22b-thinking"
+        "openrouter:openai/gpt-5.1"
       ],
       "coding": [
         "openrouter:openai/gpt-5.3-codex",
@@ -145,8 +135,6 @@
       ],
       "research": [
         "openrouter:openai/gpt-5.1",
-        "openrouter:google/gemini-2.5-pro",
-        "openrouter:openai/o3",
         "openrouter:anthropic/claude-sonnet-5",
         "openrouter:anthropic/claude-opus-5.5"
       ]
