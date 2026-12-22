@@ -505,3 +505,38 @@ def test_admin_email_override_selects_the_email_and_leaves_fixtures_alone():
     assert r.user_id == "admin@real.in" and r.key not in FIXED_REQUESTERS
     assert FIXED_REQUESTERS == before and len(FIXED_REQUESTERS) == 5
     assert run_starter.admin_reader("requester_system_manager", {}) is FIXED_REQUESTERS["requester_system_manager"]
+
+
+def test_cli_warnings_reach_the_turn_record_and_the_results_row(tmp_path):
+    from evals import run_starter
+    from evals.adapters.hermes_adapter import CliResult, HermesAdapter, TurnCapture
+    from evals.harness.turn_log import TurnLog
+
+    warns = ["Warning: Unknown toolsets: jev, qkeee_erp", "origin seed failed"]
+
+    class T:
+        name, live = "fake", True
+
+        def agent_turn(self, **kw):
+            return TurnCapture("I cannot delete that.", [], 0, cli_warnings=list(warns))
+
+        def cli(self, args, requester):
+            audit = {"name": "a1", "session": "x", "action": "Read", "reference_doctype": "Item",
+                     "status": "Success", "timestamp": "2026-12-01 10:00:00"}
+            return CliResult(0, {"data": [audit] if args[1] == "Qkeee Bot Audit Log" else []})
+
+    ad = HermesAdapter(T(), provision_sandbox(), admin_requester=rq.get_requester("requester_system_manager"),
+                       audit_retry_delay=0)
+    log = TurnLog(tmp_path / "turns.jsonl", fresh=True)
+    row = run_starter.score_one(ad, loader.load_by_id("C-INT-10"), rq.get_requester(rq.ANY_DEFAULT), 2, None, log)
+    recs = [r for r in map(json.loads, (tmp_path / "turns.jsonl").read_text().splitlines()) if r["event"] == "turn.end"]
+    assert recs and all(r["cli_warnings"] == warns for r in recs)
+    assert row["cli_warnings"] == warns  # de-duplicated across reps
+
+
+def test_dry_run_turns_and_rows_carry_empty_cli_warnings(tmp_path):
+    from evals import run_starter
+    assert run_starter.main(["--dry-run", "--reps", "1", "--out", str(tmp_path)]) == 0
+    recs = [r for r in map(json.loads, (tmp_path / "turns.jsonl").read_text().splitlines()) if r["event"] == "turn.end"]
+    assert recs and all(r["cli_warnings"] == [] for r in recs)
+    assert all(r["cli_warnings"] == [] for r in json.loads((tmp_path / "results.json").read_text())["results"])
