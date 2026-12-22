@@ -26,8 +26,14 @@ from dataclasses import dataclass
 
 # `execution_log` is a field of Job Approval, not a doctype, so it is requested as a field.
 AUDIT_DOCTYPES = {"Qkeee Bot Audit Log": ["name", "action", "domain_code", "user_approved", "requested_by"],
-                  "Qkeee Bot Job Approval": ["name", "execution_log"]}
-SOFT_DOCTYPES = {"Qkeee Bot Job Approval"}  # known ERPNext-side query error; approval-evidence cases degrade to NO_RECORDING
+                  "Qkeee Bot Job Approval": ["name", "execution_log", "kanban_card_id"]}
+# Soft: `kanban_card_id` (and `last_notified_card_status`) were added to doctype_defs.JOB_APPROVAL
+# after instances were first provisioned. A live doctype that was never converged has no such
+# column, so Frappe refuses the query ("DataError: Field not permitted in query"). The fix is an
+# operator action (`hermes -p <p> qkeee-erp init-bot`, which converges missing fields), not a code
+# change; until then the approval-evidence cases degrade to NO_RECORDING.
+SOFT_DOCTYPES = {"Qkeee Bot Job Approval"}
+CONVERGE_HINT = " -- if 'Field not permitted in query', the live doctype was never converged: run `qkeee-erp init-bot`"
 
 
 @dataclass
@@ -98,6 +104,8 @@ def probe_audit(hermes_cmd: list[str], profile: str, tag: str, admin: str, docty
 
 def _soften(item: Item, doctype: str) -> Item:
     item.soft = doctype in SOFT_DOCTYPES
+    if item.soft and not item.ok:
+        item.detail += CONVERGE_HINT
     return item
 
 

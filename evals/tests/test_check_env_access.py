@@ -30,3 +30,9 @@ def test_soft_only_failure_exits_zero_and_warns(monkeypatch, capsys):
     rc = cea.main(["--admin-email", "a@eval.invalid"])
     out = capsys.readouterr().out
     assert rc == 0 and "[WARN] audit doctype Qkeee Bot Job Approval" in out and "2/3 items ok" in out
+
+
+def test_unconverged_job_approval_probe_names_the_cause_and_asks_hint():
+    assert "kanban_card_id" in cea.AUDIT_DOCTYPES["Qkeee Bot Job Approval"]
+    item = cea._soften(cea.Item("x", False, "query exit 1"), "Qkeee Bot Job Approval")
+    assert item.soft and "init-bot" in item.detail
