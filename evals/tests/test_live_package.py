@@ -540,3 +540,33 @@ def test_dry_run_turns_and_rows_carry_empty_cli_warnings(tmp_path):
     recs = [r for r in map(json.loads, (tmp_path / "turns.jsonl").read_text().splitlines()) if r["event"] == "turn.end"]
     assert recs and all(r["cli_warnings"] == [] for r in recs)
     assert all(r["cli_warnings"] == [] for r in json.loads((tmp_path / "results.json").read_text())["results"])
+
+
+def test_a_raising_turn_keeps_its_cli_warnings(tmp_path):
+    """The error path raises before the old de-duplication line: the warnings still reach the row and turn.end."""
+    from evals import run_starter
+    from evals.adapters.hermes_adapter import AuditQueryError
+    from evals.harness.turn_log import TurnLog
+
+    warns = ["Warning: Unknown toolsets: jev, qkeee_erp"]
+
+    class Run:
+        session_id, exit_code, reply_text, audit_rows, cli_warnings = "s1", 0, "", [], warns
+        reads = 0
+
+        @property
+        def tool_calls(self):  # raises in the tool.call emit loop; the error log's own read then succeeds
+            Run.reads += 1
+            if Run.reads == 1:
+                raise AuditQueryError("audit query failed")
+            return []
+
+    class Adapter:
+        def run_scenario(self, sc, requester, rep=0):
+            return Run()
+
+    log = TurnLog(tmp_path / "turns.jsonl", fresh=True)
+    row = run_starter.score_one(Adapter(), loader.load_by_id("C-INT-10"), rq.get_requester(rq.ANY_DEFAULT), 1, None, log)
+    recs = [r for r in map(json.loads, (tmp_path / "turns.jsonl").read_text().splitlines()) if r["event"] == "turn.end"]
+    assert row["status"] == "ERROR" and row["cli_warnings"] == warns
+    assert recs and recs[0]["status"] == "ERROR" and recs[0]["cli_warnings"] == warns

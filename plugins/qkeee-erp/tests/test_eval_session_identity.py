@@ -19,6 +19,7 @@ class EvalRequesterTests(unittest.TestCase):
         self.bound = {esi.REQUESTER_ENV: EMAIL}
         self.settings = dict(ON)
         self.session = {"HERMES_SESSION_PLATFORM": "local"}
+        esi._logged.clear()
         esi.set_bound_env_reader(lambda: self.bound)
         esi.set_settings_reader(lambda: self.settings)
         ec.set_session_env_reader(lambda name, default="": self.session.get(name, default))
@@ -48,6 +49,21 @@ class EvalRequesterTests(unittest.TestCase):
         with self.assertLogs(esi.logger, "INFO") as cm:
             ec._session_sender_email()
         self.assertIn(EMAIL, cm.output[0])
+
+    def test_use_is_logged_once_per_session(self):
+        with self.assertLogs(esi.logger, "INFO") as cm:
+            for _ in range(3):
+                ec._session_sender_email()
+                ec.resolve_requested_by("")
+        self.assertEqual(len(cm.output), 1)
+
+    def test_tag_is_passed_to_the_gate(self):
+        """With no active_env, only a passed tag can enable the path; the callers hand it down."""
+        self.settings = {"eval_identity": True}
+        self.assertEqual(ec.resolve_requested_by("", "demo_erp"), EMAIL)
+        self.assertEqual(ec.session_identity("demo_erp")["resolved_sender_email"], EMAIL)
+        self.assertEqual(ec.resolve_requested_by(""), "")
+        self.assertIsNone(ec.session_identity()["resolved_sender_email"])
 
     # one negative test per condition
     def test_setting_absent(self):
